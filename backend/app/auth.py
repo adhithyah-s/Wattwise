@@ -1,0 +1,170 @@
+"""Prototype admin authentication: Campus ID + password, server-side sessions, role checks.
+
+This is a prototype. It is not connected to BMSIT&M's identity system. Admin accounts are read
+from a JSON file outside the frontend source (default `config/admins.json`, override with
+WATTWISE_ADMINS_FILE). Passwords are stored as salted PBKDF2-SHA256 hashes.
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Depends, HTTPException, Request, Response
+
+from .storage import ROOT, transaction
+
+COOKIE = "wattwise_session"
+IDLE = timedelta(minutes=int(os.getenv("WATTWISE_SESSION_IDLE_MINUTES", "30")))
+ABSOLUTE = timedelta(hours=8)
+ITERATIONS = 240_000
+ADMIN_ROLE = "Campus Facilities Administrator"
+WINDOW = 900  # seconds
+MAX_PER_ID = 5
+MAX_PER_CLIENT = 20
+
+
+def hash_password(password, salt=None, iterations=ITERATIONS):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), iterations).hex()
+    return f"pbkdf2_sha256${iterations}${salt}${digest}"
+
+
+def verify_password(password, stored):
+    try:
+        _, iterations, salt, digest = stored.split("$")
+    except ValueError:
+        return False
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(iterations)).hex()
+    return hmac.compare_digest(candidate, digest)
+
+
+def admins():
+    path = os.getenv("WATTWISE_ADMINS_FILE", str(ROOT / "config" / "admins.json"))
+    try:
+        data = json.loads(open(path, encoding="utf-8").read())
+    except FileNotFoundError:
+        return {}
+    return {a["campus_id"].upper(): a for a in data.get("admins", []) if a.get("active", True)}
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def _throttled(db, campus_id, client):
+    """Failed attempts are stored in the database, so a restart does not reset them. A Campus ID is
+    locked after 5 failures from any address, and an address after 20 failures across any IDs."""
+    since = time.time() - WINDOW
+    db.execute("DELETE FROM login_attempts WHERE time < ?", (since,))
+    per_id = db.execute("SELECT COUNT(*) FROM login_attempts WHERE campus_id=? AND time>=?", (campus_id, since)).fetchone()[0]
+    per_client = db.execute("SELECT COUNT(*) FROM login_attempts WHERE client=? AND time>=?", (client, since)).fetchone()[0]
+    return per_id >= MAX_PER_ID or per_client >= MAX_PER_CLIENT
+
+
+def secure_cookie(request: Request):
+    return (request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+            or os.getenv("WATTWISE_SECURE_COOKIE") == "1" or os.getenv("WATTWISE_HOSTED") == "1")
+
+
+def login(campus_id, password, response: Response, client="local", request: Request = None):
+    campus_id = (campus_id or "").strip().upper()[:64]
+    with transaction(True) as db:
+        if _throttled(db, campus_id, client):
+            raise HTTPException(429, "Too many failed attempts. Wait 15 minutes and try again.")
+    account = admins().get(campus_id)
+    # Always run one hash check so unknown IDs take as long as known ones.
+    stored = account["password_hash"] if account else hash_password("unused", "00" * 16)
+    if not verify_password(password or "", stored) or not account or account.get("role") != ADMIN_ROLE:
+        with transaction(True) as db:
+            db.execute("INSERT INTO login_attempts VALUES (?,?,?)", (campus_id, client, time.time()))
+        raise HTTPException(401, "Campus ID or password is incorrect, or the account is not an administrator.")
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+    issued = now()
+    with transaction(True) as db:
+        # Purge expired and idle sessions so the table never accumulates stale tokens.
+        db.execute("DELETE FROM sessions WHERE expires <= ? OR last_seen <= ?",
+                   (issued.isoformat(), (issued - IDLE).isoformat()))
+        db.execute("DELETE FROM login_attempts WHERE campus_id=?", (campus_id,))
+        db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?)",
+                   (hashlib.sha256(token.encode()).hexdigest(), campus_id, csrf, issued.isoformat(),
+                    issued.isoformat(), (issued + ABSOLUTE).isoformat()))
+    response.set_cookie(COOKIE, token, httponly=True, samesite="strict", path="/",
+                        secure=bool(request and secure_cookie(request)), max_age=int(ABSOLUTE.total_seconds()))
+    return public(account, csrf, issued + IDLE)
+
+
+def public(account, csrf, expires):
+    return {"campus_id": account["campus_id"], "name": account["name"], "role": account["role"],
+            "csrf": csrf, "expires": expires.isoformat(), "prototype": True,
+            "notice": "Prototype login. Not connected to BMSIT&M's identity system."}
+
+
+def _session(request: Request):
+    token = request.cookies.get(COOKIE)
+    if not token:
+        raise HTTPException(401, "Sign in required.")
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with transaction(True) as db:
+        row = db.execute("SELECT * FROM sessions WHERE token=?", (digest,)).fetchone()
+        current = now()
+        if not row or current >= datetime.fromisoformat(row["expires"]) or \
+                current - datetime.fromisoformat(row["last_seen"]) >= IDLE:
+            if row:
+                db.execute("DELETE FROM sessions WHERE token=?", (digest,))
+            raise HTTPException(401, "Your session expired. Sign in again.")
+        account = admins().get(row["campus_id"])
+        if not account:
+            db.execute("DELETE FROM sessions WHERE token=?", (digest,))
+            raise HTTPException(401, "This account is no longer active.")
+        db.execute("UPDATE sessions SET last_seen=? WHERE token=?", (current.isoformat(), digest))
+    return {**public(account, row["csrf"], min(current + IDLE, datetime.fromisoformat(row["expires"]))),
+            "token": digest}
+
+
+def require_admin(request: Request):
+    session = _session(request)
+    if session["role"] != ADMIN_ROLE:
+        raise HTTPException(403, "Administrator role required.")
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        sent = request.headers.get("X-CSRF-Token", "")
+        if not hmac.compare_digest(sent, session["csrf"]):
+            raise HTTPException(403, "Missing or invalid request token. Refresh the page.")
+    return session
+
+
+def logout(request: Request, response: Response):
+    token = request.cookies.get(COOKIE)
+    if token:
+        with transaction(True) as db:
+            db.execute("DELETE FROM sessions WHERE token=?", (hashlib.sha256(token.encode()).hexdigest(),))
+    response.delete_cookie(COOKIE, path="/")
+    return {"signed_out": True}
+
+
+Admin = Depends(require_admin)
+
+
+if __name__ == "__main__":
+    import argparse
+    import getpass
+    parser = argparse.ArgumentParser(description="Create or update a prototype admin account file.")
+    parser.add_argument("--file", default=str(ROOT / "config" / "admins.json"))
+    parser.add_argument("--campus-id", default="BMSIT-DEMO-ADMIN-01")
+    parser.add_argument("--name", default="Ananya Rao")
+    parser.add_argument("--password", help="Prompted when omitted")
+    args = parser.parse_args()
+    password = args.password or getpass.getpass("Password: ")
+    os.makedirs(os.path.dirname(args.file), exist_ok=True)
+    try:
+        data = json.loads(open(args.file, encoding="utf-8").read())
+    except FileNotFoundError:
+        data = {"admins": []}
+    data["admins"] = [a for a in data["admins"] if a["campus_id"].upper() != args.campus_id.upper()]
+    data["admins"].append({"campus_id": args.campus_id, "name": args.name, "role": ADMIN_ROLE,
+                           "password_hash": hash_password(password), "active": True,
+                           "fictional": True})
+    open(args.file, "w", encoding="utf-8").write(json.dumps(data, indent=2) + "\n")
+    print(f"Saved {args.campus_id} to {args.file}")

@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1170" viewBox="0 0 1080 1170" role="img" aria-labelledby="title desc">
+<title id="title">WattWise V1 prototype architecture</title>
+<desc id="desc">The operator controls a local simulation through React and FastAPI. Room readings feed forecasting and waste detection. A planner ranks eligible actions. Approval is revalidated before the simulator changes equipment. A paired replay measures savings over completed intervals. SQLite stores run-scoped evidence, decisions and savings.</desc>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#426578"/></marker>
+  <style>
+    text{font-family:Segoe UI,Arial,sans-serif;fill:#173448}
+    .title{font-size:36px;font-weight:700}.sub{font-size:18px}.stage{font-size:15px;font-weight:bold;letter-spacing:1px;fill:#11655d}
+    .name{font-size:21px;font-weight:650}.body{font-size:17px}
+    .box{fill:white;stroke:#abc0c9;stroke-width:1.5}.flow{fill:none;stroke:#426578;stroke-width:2.2;marker-end:url(#arrow)}
+  </style>
+</defs>
+<rect width="1080" height="1170" fill="#f6f9fa"/>
+<g transform="translate(36,0)">
+<text x="0" y="57" class="title">WattWise prototype architecture</text>
+<text x="0" y="89" class="sub">Round 2 · One demo laptop · Three simulated rooms · 15-minute intervals</text>
+<rect class="box" x="0" y="120" width="440" height="103" rx="10"/>
+<text x="18" y="148" class="stage">OPERATOR  /  REACT</text>
+<text x="18" y="179" class="name">Overview · Room detail · Action history</text>
+<text x="18" y="205" class="body">Inspect evidence, decide, advance or reset the run.</text>
+<rect class="box" x="548" y="120" width="460" height="103" rx="10"/>
+<text x="566" y="148" class="stage">LOCAL BACKEND  /  FASTAPI</text>
+<text x="566" y="179" class="name">Query and command routes</text>
+<text x="566" y="205" class="body">Validate requests. Return run time and results.</text>
+<path d="M442 175H546" class="flow" marker-start="url(#arrow)"/>
+<text x="468" y="164" class="body">HTTP</text>
+<text x="0" y="267" class="stage">SIMULATION AND ANALYSIS  /  BACKEND MODULES</text>
+<rect class="box" x="0" y="288" width="320" height="102" rx="10"/>
+<text x="16" y="322" class="name">Seeded scenarios</text>
+<text x="16" y="349" class="body">Inventory, schedules, weather,</text>
+<text x="16" y="373" class="body">occupancy and device telemetry</text>
+<rect class="box" x="420" y="288" width="588" height="102" rx="10"/>
+<text x="438" y="322" class="name">Simulator · clock and equipment state</text>
+<text x="438" y="349" class="body">Advance one interval. Emit room kW, occupancy, temperature,</text>
+<text x="438" y="373" class="body">quality and interval end time under the active run ID.</text>
+<path d="M321 342H418" class="flow"/><path d="M778 224V286" class="flow"/>
+<rect class="box" x="0" y="446" width="438" height="115" rx="10"/>
+<text x="16" y="478" class="name">Forecasting</text>
+<text x="16" y="507" class="body">Past loads, schedule and forecast weather</text>
+<text x="16" y="531" class="body">→ weekly baseline and LightGBM → 96 predictions</text>
+<text x="16" y="552" class="body">per room for the overview.</text>
+<rect class="box" x="508" y="446" width="500" height="115" rx="10"/>
+<text x="525" y="478" class="name">After-hours detection</text>
+<text x="525" y="507" class="body">Flag two complete empty-room intervals above idle</text>
+<text x="525" y="531" class="body">after class. Attach timestamps and device evidence.</text>
+<text x="525" y="552" class="body">Missing or stale readings keep the case pending.</text>
+<path d="M540 391V418H220V444" class="flow"/><path d="M758 391V444" class="flow"/>
+<rect class="box" x="508" y="604" width="500" height="106" rx="10"/>
+<text x="525" y="638" class="name">Planner · compare the same time horizon</text>
+<text x="525" y="667" class="body">Keep on, switch off now, or defer one interval.</text>
+<text x="525" y="691" class="body">Rank feasible plans by kWh. Protect essential loads.</text>
+<path d="M758 562V602" class="flow"/>
+<rect class="box" x="0" y="604" width="438" height="106" rx="10"/>
+<text x="16" y="638" class="name">Agent · explain the recommendation</text>
+<text x="16" y="667" class="body">Show evidence, alternatives, expiry and estimated</text>
+<text x="16" y="691" class="body">savings in Room detail. A template can render it.</text>
+<path d="M507 655H440" class="flow"/>
+<text x="0" y="760" class="stage">OPERATOR DECISION  /  POST THROUGH FASTAPI</text>
+<path d="M425 711V777" class="flow"/>
+<rect class="box" x="0" y="779" width="438" height="112" rx="10"/>
+<text x="16" y="811" class="name">Actions · revalidate at approval</text>
+<text x="16" y="839" class="body">Check occupancy, freshness, permissions and expiry.</text>
+<text x="16" y="865" class="body">Log rejection or a blocked decision with its reason.</text>
+<rect class="box" x="508" y="779" width="500" height="112" rx="10"/>
+<text x="525" y="811" class="name">Simulator · apply once at the boundary</text>
+<text x="525" y="839" class="body">Change only eligible workstations. Keep networking</text>
+<text x="525" y="865" class="body">powered. Persist execution and its audit event together.</text>
+<path d="M439 837H506" class="flow"/>
+<rect class="box" x="508" y="930" width="500" height="95" rx="10"/>
+<text x="525" y="962" class="name">Measure completed intervals</text>
+<text x="525" y="990" class="body">Reference kWh − post-action kWh, using identical</text>
+<text x="525" y="1013" class="body">occupancy and weather. Save once per action and interval.</text>
+<path d="M758 892V928" class="flow"/>
+<text x="16" y="962" class="name">Lab A · worked example</text>
+<text x="16" y="990" class="body">At approval: 4.0 kWh estimated over two hours.</text>
+<text x="16" y="1013" class="body">After 15 minutes: 0.5 kWh saved in simulation.</text>
+<rect x="0" y="1060" width="1008" height="88" rx="10" fill="#dceeea"/>
+<text x="16" y="1091" class="name">SQLite · shared backend storage</text>
+<text x="16" y="1118" class="body">Room and equipment records · readings · forecasts · recommendations · action events · savings intervals</text>
+<text x="16" y="1140" class="body">FastAPI reads these records for the dashboard. Reset starts a new run with isolated counters.</text>
+<path d="M758 1026V1058" class="flow"/>
+</g></svg>

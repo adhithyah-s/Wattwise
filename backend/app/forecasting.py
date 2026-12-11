@@ -1,0 +1,209 @@
+"""Day-ahead demand forecasting: weekly baseline and per-room LightGBM.
+
+Inputs known at issue time only: weekday and time of day, the verified timetable (scheduled use),
+the verified academic calendar (instructional day, assessment day), the temperature forecast and
+the observed load one week earlier. Observed occupancy and measured weather are never inputs.
+"""
+import json
+from datetime import timedelta
+from functools import lru_cache
+from pathlib import Path
+
+from .simulator import (HISTORY_START, MIDNIGHT, ROOMS, STEP, assessment, forecast_temperature, historical_kw,
+                        instructional, minutes, scheduled)
+
+WEEK = timedelta(days=7)
+VERSION = "lightgbm-v2-timetable-calendar"
+FEATURES = ["weekday", "time_of_day", "timetable_scheduled", "temperature_forecast", "load_week_ago",
+            "instructional_day", "assessment_day"]
+GROUPS = {"weekday": "Academic calendar", "instructional_day": "Academic calendar", "assessment_day": "Academic calendar",
+          "timetable_scheduled": "Timetable", "time_of_day": "Time of day", "temperature_forecast": "Weather forecast",
+          "load_week_ago": "Past load (same time last week)"}
+
+
+def features(room, target, weekly_load):
+    t = target - STEP
+    return [t.weekday(), minutes(t), int(scheduled(room,t)), forecast_temperature(t), weekly_load,
+            int(instructional(t)), int(assessment(t))]
+
+
+def metrics(actual, predicted):
+    """MAE, RMSE, CV-RMSE and sMAPE (kW-based) for one evaluation window."""
+    import numpy as np
+    a, p = np.asarray(actual, float), np.asarray(predicted, float)
+    err = a - p
+    rmse = float(np.sqrt(np.mean(err ** 2)))
+    denom = np.abs(a) + np.abs(p)
+    smape = float(np.mean(np.where(denom > 0, 2 * np.abs(err) / np.where(denom > 0, denom, 1), 0)))
+    return {"mae_kw": float(np.mean(np.abs(err))), "rmse_kw": rmse,
+            "cv_rmse": rmse / float(np.mean(a)) if np.mean(a) else None, "smape": smape}
+
+
+def dataset(room):
+    x, y, baseline, times = [], [], [], []
+    t = HISTORY_START + WEEK + STEP
+    while t <= MIDNIGHT:
+        lag = historical_kw(room, t - WEEK)
+        x.append(features(room, t, lag))
+        y.append(historical_kw(room, t))
+        baseline.append(lag)
+        times.append(t)
+        t += STEP
+    return x, y, baseline, times
+
+
+PARAMS = {"objective": "regression", "verbosity": -1, "num_threads": 1, "seed": 42,
+          "num_leaves": 15, "learning_rate": 0.12, "min_data_in_leaf": 10}
+ROUNDS = 65
+FOLDS = 3  # rolling-origin: each of the last 3 weeks is forecast by a model trained only on earlier weeks
+
+
+@lru_cache(maxsize=1)
+def train():
+    exported = Path(__file__).with_name("trained.json")
+    if exported.is_file():
+        from .portable_model import Forest
+        data = json.loads(exported.read_text())
+        if data["evaluation"].get("model") == VERSION:
+            return {key: Forest(trees) for key, trees in data["models"].items()}, data["evaluation"]
+    import lightgbm as lgb
+    import numpy as np
+    models, rooms = {}, {}
+    week = 7 * 96
+    campus = {}
+    for key, room in ROOMS.items():
+        x, y, baseline, times = dataset(room)
+        x, y, baseline = np.asarray(x, float), np.asarray(y, float), np.asarray(baseline, float)
+        folds = []
+        for k in range(FOLDS, 0, -1):
+            cut, stop = len(y) - k * week, len(y) - (k - 1) * week
+            fold_model = lgb.train(PARAMS, lgb.Dataset(x[:cut], label=y[:cut]), num_boost_round=ROUNDS)
+            pred = fold_model.predict(x[cut:stop], num_threads=1)
+            folds.append({"test_from": (times[cut] - STEP).isoformat(), "test_through": times[stop - 1].isoformat(),
+                          "train_rows": cut, "model": metrics(y[cut:stop], pred),
+                          "baseline": metrics(y[cut:stop], baseline[cut:stop])})
+            fold_sum = campus.setdefault(k, {"actual": np.zeros(stop - cut), "model": np.zeros(stop - cut),
+                                             "baseline": np.zeros(stop - cut)})
+            fold_sum["actual"] += y[cut:stop]
+            fold_sum["model"] += pred
+            fold_sum["baseline"] += baseline[cut:stop]
+        cutoff = len(y) - week
+        model = lgb.train(PARAMS, lgb.Dataset(x[:cutoff], label=y[:cutoff]), num_boost_round=ROUNDS)
+        models[key] = model
+        held = folds[-1]
+        lo, hi = (q.predict(x[cutoff:], num_threads=1) for q in quantile_models()[key]) if quantile_models() else (None, None)
+        coverage = float(np.mean((y[cutoff:] >= lo) & (y[cutoff:] <= hi))) if lo is not None else None
+        rooms[key] = {"baseline_mae_kw": held["baseline"]["mae_kw"], "model_mae_kw": held["model"]["mae_kw"],
+                      "model_rmse_kw": held["model"]["rmse_kw"], "baseline_rmse_kw": held["baseline"]["rmse_kw"],
+                      "model_cv_rmse": held["model"]["cv_rmse"], "baseline_cv_rmse": held["baseline"]["cv_rmse"],
+                      "model_smape": held["model"]["smape"], "baseline_smape": held["baseline"]["smape"],
+                      "interval_coverage_80": coverage, "train_rows": cutoff, "test_rows": len(y) - cutoff,
+                      "folds": folds,
+                      "cv_mean": {"model_mae_kw": float(np.mean([f["model"]["mae_kw"] for f in folds])),
+                                  "baseline_mae_kw": float(np.mean([f["baseline"]["mae_kw"] for f in folds]))}}
+    split = MIDNIGHT - WEEK
+    campus_folds = [{"fold": FOLDS - k + 1, "model": metrics(v["actual"], v["model"]), "baseline": metrics(v["actual"], v["baseline"])}
+                    for k, v in sorted(campus.items(), reverse=True)]
+    return models, {"rooms": rooms, "campus_folds": campus_folds,
+                    "train_from": (HISTORY_START + WEEK + STEP).isoformat(), "train_through": split.isoformat(),
+                    "test_from": (split + STEP).isoformat(), "test_through": MIDNIGHT.isoformat(), "model": VERSION,
+                    "features": FEATURES, "folds": FOLDS, "interval": "80% (LightGBM quantile models, alpha 0.1 and 0.9)",
+                    "data_note": ("Evaluated on synthetic data generated from the same timetable, calendar and temperature "
+                                  "functions that the model uses as inputs, plus seeded noise and unmodelled behaviour. "
+                                  "Errors therefore measure how well the model recovers the generator, not real-world "
+                                  "accuracy. Validate on real meter data (e.g. via /api/ingest) before relying on them.")}
+
+
+@lru_cache(maxsize=1)
+def quantile_models():
+    """Per-room LightGBM quantile models (10th and 90th percentile) for 80% prediction intervals."""
+    try:
+        import lightgbm as lgb
+        import numpy as np
+    except ImportError:
+        return None
+    result = {}
+    for key, room in ROOMS.items():
+        x, y, _, _ = dataset(room)
+        cutoff = len(y) - 7 * 96
+        x, y = np.asarray(x[:cutoff], float), np.asarray(y[:cutoff], float)
+        result[key] = tuple(lgb.train({**PARAMS, "objective": "quantile", "alpha": a}, lgb.Dataset(x, label=y),
+                                      num_boost_round=ROUNDS) for a in (0.1, 0.9))
+    return result
+
+
+def lag_series(db, run, key, targets):
+    past = {r[0]: r[1] for r in db.execute(
+        "SELECT time,kw FROM readings WHERE run=? AND room=? AND time BETWEEN ? AND ?",
+        (run,key,(targets[0]-WEEK).isoformat(),(targets[-1]-WEEK).isoformat()))}
+    return [past.get((t-WEEK).isoformat()) for t in targets]
+
+
+def predict(db, run, key, targets):
+    """Predictions for target intervals using only inputs available a day ahead."""
+    models, _ = train()
+    room = ROOMS[key]
+    lags = lag_series(db, run, key, targets)
+    x = [features(room,t,float("nan") if lag is None else lag) for t,lag in zip(targets,lags,strict=True)]
+    return [max(0,p) for p in models[key].predict(x,num_threads=1)], lags, x
+
+
+def interval(key, x):
+    quantiles = quantile_models()
+    if not quantiles:
+        return None, None
+    lo, hi = (q.predict(x, num_threads=1) for q in quantiles[key])
+    return [max(0, v) for v in lo], [max(0, v) for v in hi]
+
+
+def save(db, run, now):
+    targets = [now + STEP * n for n in range(1,97)]
+    result = {}
+    for key in ROOMS:
+        predictions, lags, x = predict(db, run, key, targets)
+        lo, hi = interval(key, x)
+        result[key] = [{"time":t.isoformat(),"kw":round(p,3),"baseline_kw":lag,
+                        "lo_kw":round(min(lo[i], p),3) if lo else None,"hi_kw":round(max(hi[i], p),3) if hi else None}
+                       for i,(t,p,lag) in enumerate(zip(targets,predictions,lags))]
+    db.execute("INSERT INTO forecasts VALUES (?,?,?)", (run,now.isoformat(),json.dumps(result)))
+
+
+def contributions(db, run, key, now):
+    """Average contribution (kW) of each input group to the next-day forecast for one room."""
+    models, _ = train()
+    model = models[key]
+    if not hasattr(model, "predict") or type(model).__name__ == "Forest":
+        return None
+    import numpy as np
+    targets = [now + STEP * n for n in range(1,97)]
+    _, _, x = predict(db, run, key, targets)
+    contrib = model.predict(np.asarray(x, dtype=float), pred_contrib=True, num_threads=1)
+    mean = contrib.mean(axis=0)
+    mean_abs = np.abs(contrib[:, :-1]).mean(axis=0)
+    groups = {}
+    for name, value, magnitude in zip(FEATURES, mean[:-1], mean_abs):
+        g = groups.setdefault(GROUPS[name], {"group":GROUPS[name],"mean_kw":0.0,"mean_abs_kw":0.0,"features":[]})
+        g["mean_kw"] += float(value)
+        g["mean_abs_kw"] += float(magnitude)
+        g["features"].append(name)
+    return {"base_kw": float(mean[-1]), "groups": sorted(groups.values(), key=lambda g: -g["mean_abs_kw"]),
+            "method": "LightGBM TreeSHAP feature contributions averaged over the 96 forecast intervals"}
+
+
+def predicted_waste(room, series):
+    """Intervals where the forecast expects load above idle while the timetable and calendar expect no use."""
+    windows, total = [], 0.0
+    for point in series:
+        from datetime import datetime
+        t = datetime.fromisoformat(point["time"])
+        excess = point["kw"] - room["idle_kw"]
+        if excess > 0.15 and not scheduled(room, t - STEP) and not all(d["essential"] for d in room["equipment"]):
+            total += excess * 0.25
+            if windows and windows[-1]["end"] == (t - STEP).isoformat():
+                windows[-1]["end"] = point["time"]
+                windows[-1]["kwh"] += excess * 0.25
+            else:
+                windows.append({"start": (t - STEP).isoformat(), "end": point["time"], "kwh": excess * 0.25})
+    for w in windows:
+        w["kwh"] = round(w["kwh"], 3)
+    return {"kwh": round(total, 3), "windows": windows}

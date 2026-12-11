@@ -1,0 +1,12 @@
+{
+  "admins": [
+    {
+      "campus_id": "BMSIT-DEMO-ADMIN-01",
+      "name": "Ananya Rao",
+      "role": "Campus Facilities Administrator",
+      "password_hash": "pbkdf2_sha256$240000$c971a92ba61459339a7356b4bbf4bf85$1275e4b482c5b450635d05526ea0669a61341e0c6ac43fb62cc98190e146dbc6",
+      "active": true,
+      "fictional": true
+    }
+  ]
+}

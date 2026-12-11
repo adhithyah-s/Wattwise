@@ -1,0 +1,97 @@
+# WattWise · Campus energy operations (admin prototype, v2)
+
+Round 2 prototype for Code Red 2026 PS-09, "Sustainable Smart Campus Operations". WattWise is an admin-only operations tool with three working deliverables:
+
+1. **Forecasting**: a next-day forecast of 96 fifteen-minute intervals per room from per-room LightGBM models, compared with a same-room, same-time weekly baseline and held-out MAE, with TreeSHAP explanations and predicted waste windows.
+2. **Optimization**: an enumerated planner compares *keep running*, *defer 15 min* and *shut down now* over one horizon. Occupied rooms and essential equipment are protected. Admin approval is revalidated on the server.
+3. **Dashboard**: current demand, energy today, estimated and measured savings, waste flags with evidence, room drill-down, upcoming classes, calendar events and the charts.
+
+BMS Institute of Technology & Management (BMSIT&M) is the sample college. The timetable and calendar records come from the college's published PDFs and include their source links. **Meter readings, occupancy, weather, equipment telemetry and savings are simulated**, and the UI labels them "Simulated".
+
+## Run
+
+On Windows, the easiest way is to open this folder in File Explorer, type `run.bat` in the address bar and press Enter. It creates the Python environment, installs the requirements, starts the server and opens the browser. The frontend is already built.
+
+To run it by hand instead (requires Python 3.13+, plus Node.js 22+ if you rebuild the frontend):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8765
+```
+
+On macOS/Linux use `.venv/bin/python` and `npm --prefix frontend ...`. Open http://127.0.0.1:8765.
+
+## Demo admin account (prototype)
+
+| Field | Value |
+| --- | --- |
+| Display name | Ananya Rao (fictional) |
+| Campus ID | `BMSIT-DEMO-ADMIN-01` |
+| Role | Campus Facilities Administrator |
+| Password | `WattWise-Demo-2026` |
+
+The account is stored in `config/admins.json` as a salted PBKDF2-SHA256 hash. It is not in the frontend source. To change the password or add an admin, run:
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.app.auth --campus-id BMSIT-DEMO-ADMIN-01 --name "Ananya Rao"
+```
+
+Set `WATTWISE_ADMINS_FILE` to use a different account file. Other settings are `WATTWISE_SESSION_IDLE_MINUTES` (default 30), `WATTWISE_SECURE_COOKIE=1` behind HTTPS, and `WATTWISE_DB`.
+
+How the login works:
+- A Campus ID is accepted only together with the right password, and only for the Campus Facilities Administrator role. Student and unknown IDs get the same generic error. There are no student accounts or student pages.
+- Sessions live on the server. The cookie is HttpOnly and SameSite=Strict. Sessions expire after 30 minutes idle or 8 hours in total. Logging out deletes the session.
+- Every `/api` endpoint except login and logout needs a valid admin session. Without one, the API returns 401 with no campus data. Approvals, reject, reset, advance and occupancy also require the per-session CSRF token. Five failed logins in 15 minutes lock that Campus ID for 15 minutes. The API docs and schema are disabled.
+- The login is a prototype. It is not connected to BMSIT&M's identity system.
+
+## Judge walkthrough
+
+1. **Welcome**: shows only "Login with Campus ID". **Admin Login**: sign in with the demo account.
+2. **Dashboard**: click **Reset** in the simulation bar. The clock reads 16:00 IST, Thu 10 Dec 2026. Look at demand (kW), energy today (kWh), the actual vs forecast line, room energy bars, the energy-share doughnut, the equipment stacked bars, room status, upcoming verified classes and calendar events.
+3. **Timetable and calendar evidence**: Dashboard → *Class timetable* (filter by department, semester, section, room, weekday or date; each row links to its PDF page) and *Academic calendar* (month and year views).
+4. **Forecasting**: issue time, model version, training and evaluation weeks, MAE vs baseline, input contributions, calendar assumptions for the target day, and predicted waste per room.
+5. **Lab A waste flag**: click **Advance 15 min** twice to reach 16:30. The Dashboard shows the actionable flag with its evidence. Room detail shows 2.4 kW against 0.4 kW idle, with 0 occupants.
+6. **Optimization**: the plans are keep running 4.8 kWh, defer 1.3 kWh, and shut down now 0.8 kWh, so the estimated saving is 4.0 kWh. The page also shows the backend check preview and the infeasible cases for Classroom B (occupied) and Server Room C (essential).
+7. **Approve**. Estimated savings becomes 4.0 kWh and accumulated savings is 0 kWh. Advance once and accumulated savings is 0.5 kWh at 16:45. Advance seven more times and it reaches 4.0 kWh at 18:30. *Optimization → Action history* traces each interval to the action ID.
+8. **Reset**, advance twice, then click **Returning occupant (Lab A)**. The pending shutdown is blocked and Action history records the reason.
+
+## What v2.1 adds (after the jury review)
+
+- **Cost and CO₂ everywhere.** Each saving is shown in kWh, ₹ and kg CO₂. The defaults are ₹7.20/kWh (KERC FY 2025-26 HT-2(c)(ii) energy charge) and 0.727 kg CO₂/kWh (CEA CO₂ Baseline Database v20.0), and both can be changed (`backend/app/config.py`). The Dashboard also shows a campus-wide yearly extrapolation with every assumption listed.
+- **Planner with risk.** The planner picks the plan with the lowest expected cost: energy plus the chance that someone returns to switched-off equipment, multiplied by a comfort penalty. The return chance is measured from the room's history. A sensitivity table shows Shut down, Defer and Keep each winning under different return behaviour. Property tests check that the selection is always the minimum, savings are never negative and essential load is always kept.
+- **Honest forecasting evaluation.** The synthetic data now includes seeded noise and unmodelled behaviour. Evaluation uses 3-fold rolling-origin cross-validation and reports MAE, RMSE, CV-RMSE and sMAPE against the baseline. Forecasts carry 80% prediction intervals with measured coverage. There is a leakage test, and the circularity of synthetic evaluation is stated in the UI and in [MODEL_CARD.md](MODEL_CARD.md).
+- **Real-data path.** `POST /api/ingest/readings` accepts CSV or JSON with a per-device key or an admin session. It validates units, quarantines bad rows with a reason, is idempotent, rejects identifying fields, and feeds a report on Dashboard → Data quality. Ingested readings are stored and checked, but they do not yet change the dashboard, forecasts or planner, which still run on the simulated meters (tested end to end on 11 Dec 2026, see docs/INGESTION_TEST.md). See [examples/](examples/README.md) for a sample CSV, curl commands and an ESP32 client.
+- **Scale.** `python -m scripts.benchmark` measures training, forecasting and API latency for 100 and 1,000 rooms. Results are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+- **Hardening.** Responses now carry CSP and related security headers. The cookie is Secure automatically over HTTPS. Login throttling is stored in the database and limited per ID and per address, and expired sessions are purged. See [PRIVACY_AND_SECURITY.md](PRIVACY_AND_SECURITY.md).
+- **Data verification.** A sample of timetable rows and calendar events was re-checked against the PDFs: [docs/VERIFICATION_LOG.md](docs/VERIFICATION_LOG.md).
+
+## How college data is used
+
+- `scenarios/bmsit/` holds the imported records and `sources.json` (source URLs, retrieval date, method and coverage). The CSE V semester sheets (all 15 sections) and the EEE V semester sheet are imported, along with the B.E. V semester 2026-27 (Odd) Calendar of Events. Faculty names on the sheets are deliberately not imported. The other 35 timetable PDFs and other calendars are listed as not imported, and the app says so instead of inventing schedules.
+- Four rooms are driven by the verified timetable: Lab-CR-202 (CSE 5A), EAB-206 (CSE 5J), CVR 411C (CSE 5D/E/F labs) and Room 402 (EEE V). Their scheduled intervals set the simulated occupancy and equipment windows, and they feed the forecast's `timetable_scheduled` feature.
+- The calendar gates every room. Holidays and dates outside the term have no scheduled use. Forecast features include `instructional_day` and `assessment_day`. Computer Lab A, Classroom B and Server Room C keep their demo-scenario schedules, which are labelled as such, so the worked Lab A numbers are preserved.
+
+## Model and records
+
+The backend generates seven weeks of reproducible simulated readings before the demo day. Each room's LightGBM model trains on five weeks and is evaluated on the final held-out week against the weekly baseline. Inputs are weekday, time of day, timetable scheduled use, instructional day, assessment day, the temperature forecast, and the load one week earlier. Observed occupancy and measured weather are never inputs. SQLite stores runs in `runtime/wattwise.sqlite3`. Reset starts an isolated run. A database from v1 is replaced automatically with a fresh run on first start.
+
+## Verify
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+29 tests cover:
+- unauthenticated reads and actions, forged cookies, CSRF, session expiry, logout and throttling;
+- student, unknown and Campus-ID-only logins;
+- the 96-interval forecast and its explanations;
+- the 4.8 / 1.3 / 0.8 kWh comparison and the 0.5 → 4.0 kWh measured savings;
+- the returning-occupant block, protected rooms, expiry and stale evidence;
+- sourced timetable and calendar records, including holidays and months with no data;
+- planner properties and sensitivity, forecast cross-validation, intervals and leakage;
+- ingestion idempotency, validation and privacy, security headers, and throttling that survives a restart.
+
+See [the V1 structure](./WATTWISE_PROTOTYPE_STRUCTURE_V1.md) for the original component plan.

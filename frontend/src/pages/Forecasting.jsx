@@ -1,0 +1,96 @@
+import React, {useState} from 'react';
+import {fmt, kw, kwh, stamp, time, date, inr, co2, pct} from '../api/client';
+import {useData, Loader, Card, Stat, Tag, Tabs} from '../components/common';
+import {LineChart, BarChart} from '../components/charts';
+
+export default function Forecasting({revision}) {
+  const [room, setRoom] = useState('lab-a');
+  const state = useData('/forecasting?room=' + room, revision);
+  return <>
+    <div className="page-head"><div><p className="eyebrow">Forecasting</p><h1>Next-day demand forecast</h1></div>
+      <Tabs items={[['/forecasting', 'Forecast and waste prediction']]} current="/forecasting"/></div>
+    <Loader state={state}>{d => <Body d={d} room={room} setRoom={setRoom}/>}</Loader>
+  </>;
+}
+
+function Body({d, room, setRoom}) {
+  const nowIndex = d.series.findIndex(p => p.time === d.issued);
+  const ev = d.evaluation;
+  const selected = d.rooms.find(r => r.id === room);
+  const contributions = d.contributions;
+  return <>
+    <div className="stats">
+      <Stat label="Forecast issued" value={time(d.issued)} unit="IST" note={date(d.issued) + ' · simulation clock'}/>
+      <Stat label="Model version" value="LightGBM v2" note={d.model + ' · one model per room'}/>
+      <Stat label="Horizon" value={d.horizon.intervals} unit="× 15 min" note={stamp(d.horizon.from) + ' → ' + time(d.horizon.to)}/>
+      <Stat label="Training period" value={dm(ev.train_from) + ' – ' + dm(ev.train_through)} note={ev.train_from.slice(0, 4) + ' · simulated readings'}/>
+      <Stat label="Held-out evaluation" value={dm(ev.test_from) + ' – ' + dm(ev.test_through)} note="Final week, never used in training"/>
+    </div>
+    <Card title="Actual vs forecast vs weekly baseline" aside={<div className="filters"><label>Room<select value={room} onChange={e => setRoom(e.target.value)}>
+      <option value="all">Campus total (all rooms)</option>{d.rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>}>
+      <LineChart points={d.series} unit="kW" nowIndex={nowIndex} label="Demand in kilowatts: actual, forecast and same-room same-time weekly baseline"
+        band={room !== 'all' ? {label: '80% prediction interval', color: '#257de0'} : null}
+        series={[{key: 'actual', label: 'Actual (simulated meter)', color: '#191919'}, {key: 'predicted', label: 'LightGBM forecast', color: '#257de0'},
+                 {key: 'baseline', label: 'Weekly baseline (same room, same time)', color: '#f47230', dash: true}]}/>
+      <p className="muted small">{room === 'all' ? 'Select a single room to see its 80% prediction interval. ' : ''}{d.guardrail} Right of the marker: the 96 predictions issued at {time(d.issued)} IST. Left: the model's day-ahead predictions for intervals that have since been metered.</p>
+    </Card>
+    <div className="grid two">
+      <Card title="Held-out error (MAE)" aside={<span className="muted">kW, lower is better</span>}>
+        <BarChart unit="kW" label="Mean absolute error per room for LightGBM and the weekly baseline"
+          rows={d.rooms.map(r => ({label: r.name, values: {model: r.mae.model_mae_kw, base: r.mae.baseline_mae_kw}}))}
+          series={[{key: 'model', label: 'LightGBM MAE', color: '#257de0'}, {key: 'base', label: 'Weekly baseline MAE', color: '#f47230'}]}/>
+        <div className="scroll"><table><thead><tr><th>Room</th><th>MAE model / base</th><th>RMSE model / base</th><th>CV-RMSE model / base</th><th>sMAPE model</th><th>80% interval coverage</th><th>3-fold CV MAE model / base</th></tr></thead><tbody>
+          {d.rooms.map(r => <tr key={r.id}><td>{r.name}</td><td>{fmt(r.mae.model_mae_kw, 3)} / {fmt(r.mae.baseline_mae_kw, 3)} kW</td>
+            <td>{fmt(r.mae.model_rmse_kw, 3)} / {fmt(r.mae.baseline_rmse_kw, 3)} kW</td><td>{pct(r.mae.model_cv_rmse)} / {pct(r.mae.baseline_cv_rmse)}</td>
+            <td>{pct(r.mae.model_smape)}</td><td>{pct(r.mae.interval_coverage_80)}</td>
+            <td>{fmt(r.mae.cv_mean.model_mae_kw, 3)} / {fmt(r.mae.cv_mean.baseline_mae_kw, 3)} kW</td></tr>)}</tbody></table></div>
+        <h3>Rolling-origin evaluation, campus total</h3>
+        <table><thead><tr><th>Fold (test week)</th><th>Model MAE</th><th>Baseline MAE</th><th>Model CV-RMSE</th><th>Baseline CV-RMSE</th></tr></thead><tbody>
+          {ev.campus_folds.map((f, i) => <tr key={f.fold}><td>{f.fold}: {dm(ev.rooms[d.rooms[0].id].folds[i].test_from)} – {dm(ev.rooms[d.rooms[0].id].folds[i].test_through)}</td>
+            <td>{fmt(f.model.mae_kw, 3)} kW</td><td>{fmt(f.baseline.mae_kw, 3)} kW</td><td>{pct(f.model.cv_rmse)}</td><td>{pct(f.baseline.cv_rmse)}</td></tr>)}</tbody></table>
+        <p className="message small"><b>Read this before quoting the numbers.</b> {ev.data_note}</p>
+      </Card>
+      <Card title={'What drives the forecast' + (selected ? ': ' + selected.name : '')} aside={<span className="muted">kW, average over 96 intervals</span>}>
+        {contributions ? <>
+          <BarChart unit="kW" label="Average absolute contribution of each input group" height={210}
+            rows={contributions.groups.map(g => ({label: g.group.replace(' (same time last week)', ''), values: {abs: g.mean_abs_kw}}))}
+            series={[{key: 'abs', label: 'Average absolute contribution', color: '#6a4ce2'}]}/>
+          <table><thead><tr><th>Input group</th><th>Net effect</th><th>Typical size</th></tr></thead><tbody>
+            {contributions.groups.map(g => <tr key={g.group}><td>{g.group}</td><td>{g.mean_kw >= 0 ? '+' : ''}{fmt(g.mean_kw, 3)} kW</td><td>{fmt(g.mean_abs_kw, 3)} kW</td></tr>)}
+            <tr><td>Model base value</td><td colSpan="2">{fmt(contributions.base_kw, 3)} kW</td></tr></tbody></table>
+          <p className="muted small">{contributions.method}.</p></>
+          : <p>Select a single room to see TreeSHAP contributions for its forecast.</p>}
+      </Card>
+    </div>
+    <Card title="Forecast inputs and calendar assumptions">
+      <div className="grid two inner">
+        <ul className="inputs">{d.inputs.map(i => <li key={i.name}><b>{i.name}.</b> {i.detail}</li>)}</ul>
+        <div>
+          <table><thead><tr><th>Target date</th><th>Calendar</th><th>Events</th></tr></thead><tbody>
+            {d.calendar.map(c => <tr key={c.date}><td>{c.date}</td><td>{!c.covered ? 'No verified calendar' : c.holiday ? 'Holiday: ' + c.holiday : c.instructional ? (c.assessment ? 'Instructional, assessment day' : 'Instructional day') : 'No classes'}</td>
+              <td>{c.events.join('; ') || '–'}</td></tr>)}</tbody></table>
+          <p className="small">Weather: {d.weather.label}, {fmt(d.weather.min_c, 1)}–{fmt(d.weather.max_c, 1)} °C.</p>
+        </div>
+      </div>
+    </Card>
+    <Card title="Predicted waste in the next 24 hours" aside={<span className="muted">kWh above expected idle load while no class is scheduled</span>}>
+      <BarChart unit="kWh" label="Forecast energy, baseline energy and predicted waste per room for the next 24 hours"
+        rows={d.rooms.map(r => ({label: r.name, values: {f: r.forecast_kwh, b: r.baseline_kwh, w: r.waste.kwh}}))}
+        series={[{key: 'f', label: 'Forecast energy', color: '#257de0'}, {key: 'b', label: 'Weekly baseline energy', color: '#f47230'}, {key: 'w', label: 'Predicted waste', color: '#ec4647'}]}/>
+      <div className="scroll"><table><thead><tr><th>Room</th><th>Schedule source</th><th>Scheduled intervals</th><th>Forecast energy</th><th>Peak</th><th>Predicted waste</th><th>Cost · CO₂</th><th>Likely waste windows (IST)</th></tr></thead><tbody>
+        {d.rooms.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.source === 'timetable' ? 'Verified timetable' : 'Demo scenario'}</td><td>{r.scheduled_intervals} of 96</td>
+          <td>{kwh(r.forecast_kwh)}</td><td>{kw(r.peak_kw)}</td><td><b>{kwh(r.waste.kwh)}</b></td><td>{inr(r.waste.impact.inr)} · {co2(r.waste.impact.co2_kg)}</td>
+          <td>{r.waste.windows.length ? r.waste.windows.slice(0, 3).map(w => time(w.start) + '–' + time(w.end) + ' (' + fmt(w.kwh) + ' kWh)').join(', ') + (r.waste.windows.length > 3 ? ` +${r.waste.windows.length - 3} more` : '')
+            : r.id === 'server-c' ? 'Essential load, not waste' : 'None predicted'}</td></tr>)}</tbody></table></div>
+      <p className="muted small">A predicted waste window is a forecast interval whose load exceeds the room's expected idle load by more than 0.15 kW when the timetable and calendar schedule no use. It is a prediction: the detector confirms waste only with metered readings and simulated occupancy.</p>
+    </Card>
+    <details className="card"><summary>All 96 predictions{selected ? ' for ' + selected.name : ' per room'}</summary>
+      {Object.entries(d.per_room).map(([key, series]) => <div key={key} className="scroll tall"><h3>{d.rooms.find(r => r.id === key).name}</h3>
+        <table><thead><tr><th>#</th><th>Interval end (IST)</th><th>Forecast</th><th>Weekly baseline</th></tr></thead><tbody>
+          {series.map((p, i) => <tr key={p.time}><td>{i + 1}</td><td>{stamp(p.time)}</td><td>{kw(p.kw)}</td><td>{kw(p.baseline_kw)}</td></tr>)}</tbody></table></div>)}
+    </details>
+  </>;
+}
+
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function dm(iso) { return +iso.slice(8, 10) + ' ' + MON[+iso.slice(5, 7) - 1]; }

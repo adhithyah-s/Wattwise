@@ -1,0 +1,10 @@
+# Source: https://bmsit.ac.in/img/pdf/timetable/5eee.pdf  (Dept of EEE, V Semester, "Revised Time Table", WEF 28-08-2026)
+# The sheet prints no section letter; it is recorded as section "-" (single section on the sheet).
+# Lab cells are split by batch (B1/B2/B3); faculty initials printed on the sheet are omitted.
+@-|(not printed)|Revised Time Table|2026-08-28|402|1
+MON: I=SP; II=PE; III=PEC-I; IV=Proctoring; V-VII=MP
+TUE: I=PE; II=SP; III=M&E; IV=ESP; V=ESP; VI-VII=PE Lab (B1) / SP Lab (B2)
+WED: I=PEC-I; II=PE; III=RMIPR; IV=M&E; V=SP; VI-VII=NCMC
+THU: I-II=PE Lab (B2) / SP Lab (B3); III=M&E; IV=PEC-I; V-VII=MP
+FRI: I-II=PE Lab (B2) / SP Lab (B1); III=PE; IV=RMIPR
+SAT: I-II=IIC ACTIVITIES; III-IV=DEPT ACTIVITIES

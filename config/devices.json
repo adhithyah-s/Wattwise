@@ -1,0 +1,13 @@
+{
+  "devices": [
+    {
+      "device_id": "ESP32-LAB-A-01",
+      "rooms": [
+        "lab-a"
+      ],
+      "key_sha256": "278b4a7b38e5b74a4c4a5a7390c89a90f75d1be51834081ee9dcc7c745cd62dd",
+      "active": true,
+      "fictional": true
+    }
+  ]
+}

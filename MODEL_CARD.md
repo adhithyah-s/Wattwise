@@ -1,0 +1,38 @@
+# Model card: WattWise day-ahead room demand forecaster
+
+**Version:** `lightgbm-v2-timetable-calendar`. One LightGBM regressor per room, plus 10th and 90th percentile quantile models for an 80% prediction interval.
+
+## Intended use
+WattWise forecasts the next 96 fifteen-minute intervals (24 h) of average power (kW) per room. The forecast is used to plan operations and to flag intervals where load above idle is expected while the timetable schedules no use ("predicted waste"). It is not for billing or safety-critical control. Every action needs admin approval.
+
+## Inputs (all known at issue time)
+- Weekday and time of day.
+- `timetable_scheduled`: from the verified BMSIT&M timetable for timetable rooms, or the labelled demo scenario schedule.
+- `instructional_day` and `assessment_day`: from the verified B.E. V semester calendar.
+- `temperature_forecast`: simulated.
+- `load_week_ago`: observed load in the same room at the same time one week earlier.
+
+Observed occupancy and measured weather are **never** inputs. The test `test_no_leakage_from_observed_data` changes both, and also inserts "future" readings, and checks that the predictions are identical.
+
+## Training and evaluation data
+There are seven weeks of **synthetic** 15-minute data. Week 1 provides lags only. Training uses weeks 2–6 and the final week is held out. Rolling-origin evaluation uses the last three weeks: each test week is forecast by a model trained only on earlier weeks. The baseline is seasonal-naive (same room, same time last week).
+
+Run `python -m unittest tests.test_improvements -v`, or open the Forecasting page, to reproduce the metrics. They are computed when the server starts and are never hard-coded. Reported metrics are MAE, RMSE, CV-RMSE and sMAPE per room, each against the baseline, plus campus-total metrics for each fold and the empirical coverage of the 80% interval.
+
+## Known limits and risks
+- **Circularity.** The synthetic load is generated from the same timetable, calendar and temperature functions that the model uses as features. Seeded noise, random "left-on" behaviour and occasional unmodelled spikes are added, but the errors still mostly measure how well the model recovers the generator. Real-world accuracy is unknown until it is evaluated on metered data (via `/api/ingest/readings`) or a public dataset such as Building Data Genome 2.
+- **Interval calibration.** Interval coverage is about 70–78% against a nominal 80%, so the intervals are slightly too narrow. Conformal calibration would fix this.
+- **Calendar.** Only the B.E. V semester calendar is imported. Other programmes' holidays and exams are not modelled. Semester-end exam dates are not printed in the source.
+- **Rooms.** There are 7 rooms. Four use verified timetables and three are demo scenarios. Equipment ratings are assumptions.
+- **Failure modes.** Unannounced events, such as a guest lecture or a power cut, are not represented. A missing lag (a week-old gap) leaves the model running on calendar and timetable alone.
+- **Explanations.** TreeSHAP contributions need native LightGBM, so they are unavailable in the exported hosted model.
+
+## Planner (optimization)
+The planner enumerates three plans: shut down now, defer 15 min and keep running. Each is scored by **expected cost**: expected kWh × tariff, plus P(someone returns to switched-off equipment) × comfort penalty. The return probability comes from the room's history and is Laplace-smoothed. The enumeration is exact, which is enough for three plans per room. A MILP or CP-SAT solver would be the next step for coupled multi-room or tariff-window scheduling. Hard constraints, applied before scoring and re-checked on the backend at approval, are:
+- the room is unoccupied;
+- the equipment is non-essential;
+- the equipment has shutdown permission;
+- the evidence is fresh;
+- the recommendation has not expired.
+
+The `sensitivity` table shows that each of the three plans wins under different return behaviour.

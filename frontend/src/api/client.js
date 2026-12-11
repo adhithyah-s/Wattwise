@@ -1,0 +1,40 @@
+let csrf = '';
+export function setCsrf(token) { csrf = token || ''; }
+
+export class AuthError extends Error {}
+
+export async function request(path, body) {
+  const options = {credentials: 'same-origin', headers: {}};
+  if (body !== undefined) {
+    options.method = 'POST';
+    options.headers = {'Content-Type': 'application/json', 'X-CSRF-Token': csrf};
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch('/api' + path, options);
+  if (response.status === 401) {
+    const problem = await response.json().catch(() => ({}));
+    window.dispatchEvent(new CustomEvent('wattwise:signed-out', {detail: problem.detail}));
+    throw new AuthError(problem.detail || 'Sign in required.');
+  }
+  if (!response.ok) {
+    const problem = await response.json().catch(() => ({}));
+    throw new Error(typeof problem.detail === 'string' ? problem.detail : 'Request failed (' + response.status + ').');
+  }
+  return response.json();
+}
+
+const ist = (opts) => new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Kolkata', ...opts});
+export const time = iso => iso ? ist({hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).format(new Date(iso)) : '–';
+export const date = iso => ist({day: '2-digit', month: 'short', year: 'numeric'}).format(new Date(iso));
+export const day = iso => ist({weekday: 'short', day: '2-digit', month: 'short'}).format(new Date(iso));
+export const stamp = iso => iso ? day(iso) + ', ' + time(iso) + ' IST' : '–';
+export const fmt = (n, digits = 2) => n == null ? 'Unavailable' : Number(n).toLocaleString('en-GB', {maximumFractionDigits: digits, minimumFractionDigits: Math.min(1, digits)});
+export const kw = n => n == null ? 'Unavailable' : fmt(n) + ' kW';
+export const kwh = n => n == null ? 'Unavailable' : fmt(n) + ' kWh';
+export const ROOM_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+export function roomColor(rooms, id) { return ROOM_COLORS[Math.max(0, rooms.findIndex(r => (r.id || r.room) === id)) % 8]; }
+export const go = path => { window.location.hash = path; };
+export const inr = n => n == null ? '–' : '₹' + Number(n).toLocaleString('en-IN', {maximumFractionDigits: n >= 1000 ? 0 : 2, minimumFractionDigits: n >= 1000 ? 0 : 2});
+export const co2 = n => n == null ? '–' : (n >= 1000 ? fmt(n / 1000, 2) + ' t' : fmt(n, 2) + ' kg') + ' CO₂';
+export const impact = i => i ? inr(i.inr) + ' · ' + co2(i.co2_kg) : '';
+export const pct = n => n == null ? '–' : fmt(100 * n, 1) + '%';

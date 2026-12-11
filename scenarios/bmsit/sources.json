@@ -1,0 +1,39 @@
+{
+  "college": "BMS Institute of Technology & Management (BMSIT&M), Yelahanka, Bengaluru",
+  "retrieved": "2026-12-11",
+  "index_pages": {
+    "timetables": "https://bmsit.ac.in/timetables.php",
+    "calendars": "https://bmsit.ac.in/announcement.php"
+  },
+  "verification_method": "Each imported row was transcribed by reading the rendered page image of the published PDF (the PDFs are scans without a text layer). Faculty names printed on the sheets are deliberately not imported.",
+  "timetables": [
+    {"file": "timetable_cse_5.txt", "department": "CSE", "department_name": "Computer Science and Engineering", "semester": 5,
+     "academic_year": "2026-27 (Odd)", "source": "https://bmsit.ac.in/img/pdf/timetable/5cse.pdf", "pages": 15,
+     "status": "verified", "note": "All 15 section sheets imported. Sections D, E and F carry VERSION-IV w.e.f. 29-09-2026; the others w.e.f. 28-08-2026. Sections L and M both print Class Room EAB-209 on the published sheets."},
+    {"file": "timetable_eee_5.txt", "department": "EEE", "department_name": "Electrical and Electronics Engineering", "semester": 5,
+     "academic_year": "2026-27 (Odd)", "source": "https://bmsit.ac.in/img/pdf/timetable/5eee.pdf", "pages": 1,
+     "status": "verified", "note": "Wednesday period V reads 'SP' as a handwritten entry on the published sheet."}
+  ],
+  "subjects": {
+    "CSE": {"SE": "Software Engineering and Project Management (BCS501)", "SEPM": "Software Engineering and Project Management (BCS501)",
+            "CN": "Computer Networks (BCS502)", "TOC": "Theory of Computation (BCS503)", "WEB LAB": "Web Technology Laboratory (BCSL504)",
+            "CN LAB": "Computer Networks laboratory (BCS502 IPCC)", "PE-1": "Professional Elective I: Artificial Intelligence / Cybersecurity (BCS505B/BCS505E)",
+            "PE": "Professional Elective Course I (BCS505X)", "PE.I": "Professional Elective Course I (BCS505B/BCS505E)", "AI/CySec": "Artificial Intelligence / Cybersecurity (BCS505B/BCS505E)",
+            "PE-2": "Printed as PE-2 on the sheet; not listed in that sheet's subject table",
+            "RMIPR": "Research Methodology and IPR (BRMK507)", "EVS": "Environmental Studies / Science Project (BESK508, BESKP508 or 1BCSP508 as printed)",
+            "YOGA": "Yoga (NCMC, BYOK509)", "MINI PROJECT": "Mini Project (BCS506)", "CRC": "Career Readiness Class"},
+    "EEE": {"M&E": "Management and Electrical Economics (BEE501)", "SP": "Signal Processing (BEE502)", "PE": "Power Electronics (BEE503)",
+            "PE Lab": "Power Electronics Laboratory (BEEL504)", "SP Lab": "Signal Processing laboratory (BEE502 practical)",
+            "PEC-I": "PE Course I: High Voltage Engineering / Sensors and Transducers (BEE505A/BEE505C)", "MP": "Mini Project (BEE506)",
+            "RMIPR": "Research Methodology and IPR (BRMK507)", "ESP": "Environmental Science Project (1BEEP508)", "NCMC": "Physical Education (BPEK509)"}
+  },
+  "calendars": [
+    {"file": "calendar_be_5.json", "title": "Tentative Calendar of Events (CoE) of B.E. V Semester 2026-27 (ODD)",
+     "source": "https://bmsit.ac.in/admin/photo/announcement/197.pdf", "academic_year": "2026-27 (Odd)", "semester": 5,
+     "approved": "2026-10-06", "status": "verified", "note": "The calendar is marked Tentative by the college. Semester-end examination dates are not printed."}
+  ],
+  "not_imported": [
+    {"title": "Other department and semester timetables (36 PDFs)", "source": "https://bmsit.ac.in/timetables.php", "reason": "Published as scanned PDFs; not transcribed for this prototype. The app reports them as unavailable rather than inventing schedules."},
+    {"title": "Calendar - B.E - 1st, 3rd and 7th Semester 2026-27 (Odd), Summer semester calendars, PG calendars", "source": "https://bmsit.ac.in/announcement.php", "reason": "Not imported for this prototype. Only the B.E. V Semester calendar, which matches the imported V semester timetables, is used."}
+  ]
+}
