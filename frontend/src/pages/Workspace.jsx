@@ -48,7 +48,7 @@ export function AnalystWorkspace({admin, path, signOut}) {
         <div className="page-head"><div><p className="eyebrow">{data.setup.campus}</p>
           <h1>{{dashboard: 'Campus dashboard', forecasting: 'Next 24 hours', optimization: 'Waste and actions'}[page]}</h1></div>
           <p className="small muted">{data.setup.timezone} · <a href="#/setup">Edit campus data</a></p></div>
-        {page === 'forecasting' ? <Forecast d={data}/> : page === 'optimization' ? <Optimize d={data}/> : <Dashboard d={data} refresh={refresh}/>}
+        {page === 'forecasting' ? <Forecast d={data}/> : page === 'optimization' ? <Optimize d={data} refresh={refresh}/> : <Dashboard d={data} refresh={refresh}/>}
       </main>}
   </div>;
 }
@@ -65,7 +65,7 @@ function GettingStarted({items}) {
 
 function Dashboard({d, refresh}) {
   const c = useClock(d.setup.timezone);
-  const wasting = d.flags.length;
+  const wasting = d.flags.filter(f => !f.action).length;
   return <>
     <GettingStarted items={d.checklist}/>
     <div className="stats">
@@ -161,39 +161,69 @@ function CampusData({d}) {
 function Forecast({d}) {
   const c = useClock(d.setup.timezone);
   const total = d.forecast_rooms.reduce((a, r) => a + r.kwh, 0);
-  if (!d.forecast_series.length) return <section className="card"><h2>The forecast needs one week of readings</h2>
-    <p>Each forecast slot copies the same room’s reading from exactly one week earlier. You have {fmt(d.history.days, 1)} days of readings so far{d.history.first ? ' (from ' + c.date(d.history.first.slice(0, 10)) + ')' : ''}.</p>
-    <p className="small muted">Upload older readings as a CSV under <a href="#/setup">Edit campus data</a>, or keep your room keys sending readings. The forecast fills in automatically once a week of history exists.</p></section>;
+  const modelled = d.forecast_rooms.filter(r => r.method === 'LightGBM');
+  if (!d.forecast_series.length) return <section className="card"><h2>The forecast needs two days of readings</h2>
+    <p>WattWise trains a forecasting model for each room from its own readings. It needs about two days of 15-minute readings per room. You have {fmt(d.history.days, 1)} days so far{d.history.first ? ' (from ' + c.date(d.history.first.slice(0, 10)) + ')' : ''}.</p>
+    <p className="small muted">Upload older readings as a CSV under <a href="#/setup">Campus data</a>, or keep your room keys sending readings. The forecast appears automatically.</p></section>;
+  const better = modelled.filter(r => r.mae_baseline != null && r.mae_model < r.mae_baseline).length;
   return <>
     <div className="stats">
       <div className="stat"><span className="stat-label">Forecast energy, next 24 h</span><span className="stat-value">{fmt(total, 1)}<small> kWh</small></span><span className="stat-note">{inr(total * d.setup.tariff)} · {co2(total * d.setup.emissions)}</span></div>
-      <div className="stat"><span className="stat-label">Starts after</span><span className="stat-value">{c.time(d.history.last)}</span><span className="stat-note">your latest reading, {c.date(d.history.last.slice(0, 10))}</span></div>
-      <div className="stat"><span className="stat-label">Method</span><span className="stat-value small-value">Weekly baseline</span><span className="stat-note">same room, same time, one week earlier</span></div>
+      <div className="stat"><span className="stat-label">Starts after</span><span className="stat-value">{c.time(d.forecast_series[0] && new Date(Date.parse(d.forecast_series[0].time) - 900000).toISOString())}</span><span className="stat-note">your latest reading</span></div>
+      <div className="stat"><span className="stat-label">Method</span><span className="stat-value small-value">{modelled.length ? 'LightGBM per room' : 'Weekly baseline'}</span>
+        <span className="stat-note">{modelled.length ? `${modelled.length} of ${d.forecast_rooms.length} rooms modelled${better ? `, beats the baseline in ${better}` : ''}` : 'same room, same time, one week earlier'}</span></div>
     </div>
     <section className="card"><h2>Campus demand forecast</h2>
       <LineChart points={d.forecast_series} unit="kW" label="Forecast campus demand for the next 24 hours"
-        series={[{key: 'baseline', label: 'Forecast (weekly baseline, all rooms)', color: '#257de0'}]}/>
-      <p className="small muted">Hover the chart to see each 15-minute slot. Gaps mean no reading existed a week earlier for that slot.</p></section>
+        series={[{key: 'model', label: 'Forecast (all rooms)', color: '#257de0'}, {key: 'baseline', label: 'Same time last week', color: '#f47230', dash: true}]}/>
+      <p className="small muted">Hover the chart to see each 15-minute slot. The model uses time of day, weekday, your class schedule, holidays and the room’s readings a day and a week earlier.</p></section>
     <section className="card"><h2>By room</h2>
-      <Table head={['Room', 'Slots covered', 'Forecast energy', 'Cost', 'Peak']} empty=""
-        rows={d.forecast_rooms.map(r => [r.name, r.slots + ' of 96', fmt(r.kwh, 2) + ' kWh', inr(r.cost_inr), r.peak_kw == null ? '—' : fmt(r.peak_kw, 2) + ' kW at ' + c.time(r.peak_time)])}/></section>
+      <Table head={['Room', 'Method', 'Forecast energy', 'Cost', 'Peak', 'Error (MAE) model / baseline']} empty=""
+        rows={d.forecast_rooms.map(r => [r.name, r.method || 'Needs two days of readings', fmt(r.kwh, 2) + ' kWh', inr(r.cost_inr),
+          r.peak_kw == null ? '—' : fmt(r.peak_kw, 2) + ' kW at ' + c.time(r.peak_time),
+          r.mae_model == null ? '—' : fmt(r.mae_model, 2) + ' / ' + (r.mae_baseline == null ? '—' : fmt(r.mae_baseline, 2)) + ' kW'])}/>
+      <p className="small muted">Error is measured on your most recent readings, which the check model did not see. Lower is better; it tells you how far off a typical 15-minute forecast is.</p></section>
   </>;
 }
 
-function Optimize({d}) {
+function Optimize({d, refresh}) {
   const c = useClock(d.setup.timezone);
+  const [busy, setBusy] = useState(''), [error, setError] = useState('');
   const week = d.waste_week.filter(w => w.kwh > 0);
   const weekTotal = week.reduce((a, w) => a + w.kwh, 0);
+  async function decide(f, decision) {
+    setBusy(f.room); setError('');
+    try { await request('/account/actions', {room: f.room, decision, equipment: f.switch_off.map(s => s.equipment)}); await refresh(); }
+    catch (e) { setError(e.message); } finally { setBusy(''); }
+  }
   return <>
+    {error && <p role="alert" className="message bad">{error}</p>}
+    <div className="stats">
+      <div className="stat"><span className="stat-label">Measured savings</span><span className="stat-value">{fmt(d.savings.measured_kwh, 2)}<small> kWh</small></span>
+        <span className="stat-note">{inr(d.savings.measured_inr)} · {co2(d.savings.measured_co2_kg)}</span></div>
+      <div className="stat"><span className="stat-label">Switch-offs recorded</span><span className="stat-value">{d.actions.filter(a => a.decision === 'switched_off').length}</span>
+        <span className="stat-note">{d.actions.filter(a => a.status === 'Measuring' || a.status.startsWith('Waiting')).length} still being measured</span></div>
+      <div className="stat"><span className="stat-label">Waste in the last 7 days</span><span className="stat-value">{fmt(weekTotal, 1)}<small> kWh</small></span><span className="stat-note">{inr(weekTotal * d.setup.tariff)}</span></div>
+    </div>
     {d.flags.length ? d.flags.map(f => <section key={f.room} className="card flag-card">
-      <div className="card-head"><h2>{f.name} is empty but using power</h2><span className="status warn">Act now</span></div>
-      <p className="lede-sm"><b>{fmt(f.excess_kw + f.idle_kw, 2)} kW</b> at {c.time(f.interval_end)}, against an idle level of {fmt(f.idle_kw, 2)} kW. That extra {fmt(f.excess_kw, 2)} kW costs about <b>{inr(f.hourly_inr)} every hour</b>.</p>
+      <div className="card-head"><h2>{f.name} is empty but using power</h2>
+        {f.action ? <span className="status good">{f.action.decision === 'dismissed' ? 'Marked not waste' : 'Switch-off recorded'}</span> : <span className="status warn">Act now</span>}</div>
+      <p className="lede-sm"><b>{fmt(f.kw, 2)} kW</b> at {c.time(f.interval_end)}, against an idle level of {fmt(f.idle_kw, 2)} kW. That extra {fmt(f.excess_kw, 2)} kW costs about <b>{inr(f.hourly_inr)} every hour</b>.</p>
       {f.switch_off.length ? <p>Suggested: switch off {f.switch_off.map(s => s.equipment + ' (' + fmt(s.kw, 2) + ' kW)').join(', ')}. Always-on equipment stays on.</p> :
-        <p className="small muted">List this room’s equipment under Edit campus data to get a switch-off suggestion.</p>}
+        <p className="small muted">List this room’s equipment under Campus data to get a switch-off suggestion.</p>}
       <p className="small muted">Why: no class is scheduled now{d.rooms_now.find(r => r.room === f.room)?.has_schedule ? '' : ' (this room has no schedule)'}, the room is empty ({f.occupancy_source}), and power is more than 0.15 kW above idle. Last 15 minutes alone: {fmt(f.potential_kwh, 2)} kWh, {inr(f.potential_inr)}, {co2(f.potential_co2_kg)}.</p>
+      {f.action ? <p className="small">Recorded at {c.time(f.action.decided)}. {f.action.decision === 'switched_off' ? 'Savings are measured from the next readings until ' + c.time(f.action.until) + '.' : ''}</p> :
+        <div className="flag-actions"><button className="primary" disabled={!!busy} onClick={() => decide(f, 'switched_off')}>{busy === f.room ? 'Saving…' : 'I switched it off'}</button>
+          <button disabled={!!busy} onClick={() => decide(f, 'dismissed')}>Not waste (keep it on)</button>
+          <span className="small muted">WattWise can’t switch equipment itself. Switch it off in the room, then record it here to measure the saving.</span></div>}
     </section>) : <section className="card"><h2>Nothing to switch off right now</h2>
       <p>A room shows up here when it is outside its class schedule (or on a holiday), nobody is in it, and its latest power reading, from the last 30 minutes, is more than 0.15 kW above its idle level.</p>
       <ul className="small">{d.rooms_now.map(r => <li key={r.room}><b>{r.name}</b>: {r.status.toLowerCase()}{r.kw == null ? ' (send a power reading to check this room)' : ''}{!r.has_schedule ? ', no schedule' : r.class_now ? ', class in progress' : ''}</li>)}</ul></section>}
+    <section className="card"><h2>Action history</h2>
+      <Table head={['Recorded', 'Room', 'Decision', 'Equipment', 'Measured saving', 'Status']} empty="Nothing recorded yet. When a room is flagged, switch the equipment off and press “I switched it off”."
+        rows={d.actions.map(a => [c.stamp(a.decided), a.name, a.decision === 'switched_off' ? 'Switched off' : 'Not waste', a.equipment.join(', ') || '—',
+          a.decision === 'switched_off' ? fmt(a.measured_kwh, 2) + ' kWh · ' + inr(a.measured_inr) : '—', a.status])}/>
+      <p className="small muted">Measured saving = power when the switch-off was recorded minus the metered power in each following 15-minute reading, until the next class or for 4 hours.</p></section>
     <section className="card"><div className="card-head"><h2>Waste in the last 7 days</h2><span className="muted small">{fmt(weekTotal, 1)} kWh · {inr(weekTotal * d.setup.tariff)} · {co2(weekTotal * d.setup.emissions)}</span></div>
       <p className="small muted">Every recorded 15-minute interval when a room was empty, outside its schedule or on a holiday, and above its idle power.</p>
       {week.length ? <>
@@ -206,12 +236,12 @@ function Optimize({d}) {
   </>;
 }
 
-const SECTIONS = [['edit', 'Edit campus data'], ['keys', 'Device keys'], ['readings', 'Readings you added'], ['account', 'Delete account']];
+const SECTIONS = [['edit', 'Edit campus data'], ['keys', 'Device keys'], ['readings', 'Readings you added'], ['account', 'Account and recovery']];
 
 function CampusDataPage({d, refresh, admin, signOut}) {
   const c = useClock(d.setup.timezone);
   const [until, setUntil] = useState(undefined), [section, setSection] = useState('edit');
-  const [note, setNote] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(''), [newKey, setNewKey] = useState(null), [email, setEmail] = useState('');
+  const [note, setNote] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(''), [newKey, setNewKey] = useState(null), [email, setEmail] = useState(''), [newCode, setNewCode] = useState('');
   const check = () => request('/account/confirm').then(r => setUntil(r.until)).catch(e => setError(e.message));
   useEffect(() => { check(); window.addEventListener('wattwise:confirmed', check); return () => window.removeEventListener('wattwise:confirmed', check); }, []);
   const unlocked = until && Date.parse(until) > Date.now();
@@ -256,6 +286,11 @@ function CampusDataPage({d, refresh, admin, signOut}) {
           <td><button className="danger" disabled={!!busy || !count(src)} onClick={() => window.confirm('Delete all ' + label.toLowerCase() + ' readings? This cannot be undone.') &&
             act(key, () => request('/account/readings/delete', {source: key}), r => r.deleted + ' readings deleted.')}>Delete all</button></td></tr>)}
       </tbody></table></div></section>}
+    {section === 'account' && <section className="card recovery"><h2>Recovery code</h2>
+      <p>A recovery code lets you set a new password from the login page if you forget it. Making a new code stops the old one working.</p>
+      {newCode ? <p className="recovery-code"><code>{newCode}</code> <span className="small muted">Save it now; it is shown only once.</span></p> :
+        <button disabled={!!busy} onClick={() => act('code', () => request('/account/recovery', {}), r => { setNewCode(r.recovery_code); return 'New recovery code made.'; })}>Make a new recovery code</button>}
+    </section>}
     {section === 'account' && <section className="card danger-zone"><h2>Delete this account</h2>
       <p>This deletes the campus, its rooms, schedule, holidays, equipment, readings and device keys. It cannot be undone.</p>
       <label><span>Type your email, <b>{admin.campus_id.toLowerCase()}</b>, to confirm</span><input value={email} onChange={e => setEmail(e.target.value)} autoComplete="off"/></label>

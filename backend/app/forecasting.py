@@ -6,6 +6,7 @@ the observed load one week earlier. Observed occupancy and measured weather are 
 """
 import json
 from datetime import timedelta
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -58,8 +59,21 @@ ROUNDS = 65
 FOLDS = 3  # rolling-origin: each of the last 3 weeks is forecast by a model trained only on earlier weeks
 
 
-@lru_cache(maxsize=1)
+_TRAINING = threading.Lock()
+
+
 def train():
+    """The trained models, built once. A lock stops the start-up warm-up and a first request training twice."""
+    with _TRAINING:
+        return _train()
+
+
+def warm_up():
+    train(); quantile_models()
+
+
+@lru_cache(maxsize=1)
+def _train():
     exported = Path(__file__).with_name("trained.json")
     if exported.is_file():
         from .portable_model import Forest

@@ -59,6 +59,8 @@ class Walkthrough(unittest.TestCase):
             self.advance()
         with TestClient(app, cookies=self.api.cookies) as reopened:
             events = reopened.get("/api/actions").json()
+        # Timetable rooms now produce their own recommendations (which expire unanswered); check Lab A's decision.
+        events = [e for e in events if e.get("room") == "lab-a"]
         self.assertEqual(len(events),1)
         self.assertEqual(len(events[0]["intervals"]),8)
         self.assertEqual(events[0]["saved_kwh"],4)

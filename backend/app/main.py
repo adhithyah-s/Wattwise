@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import threading
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
@@ -44,6 +45,8 @@ async def lifespan(app):
         stale = run and db.execute("SELECT COUNT(DISTINCT room) FROM readings WHERE run=?", (run["id"],)).fetchone()[0] != len(ROOMS)
         if not run or stale:
             reset(db)
+    # Train the forecast models in the background so the first page does not wait about 10 seconds.
+    threading.Thread(target=forecasting.warm_up, daemon=True).start()
     worker = asyncio.create_task(weather_worker())
     try:
         yield
@@ -187,6 +190,9 @@ def room_data(db, run, key, now):
         status = "After-hours occupancy"
     elif flag:
         status = "Waste suspected"
+    elif not n and scheduled(room, now - STEP):
+        # People are counted for the interval starting now; power is the interval that just ended with a class.
+        status = "Class just ended"
     else:
         status = "Occupied" if n else "Unoccupied"
     today = sessions(key, now.date())
@@ -315,7 +321,7 @@ def _campus_extrapolation(db, run, now):
                 f"Teaching weekdays per semester counted from the verified B.E. V semester calendar ({teaching}); a year is assumed to have two such semesters.",
                 "Avoidable energy per room-day is measured on the simulated history: load above idle while the room was empty after its last scheduled session.",
                 f"Campus has {config.CAMPUS_SIMILAR_LABS:.0f} labs similar to Computer Lab A and {config.CAMPUS_SIMILAR_CLASSROOMS:.0f} classrooms similar to the timetable rooms (assumed; set WATTWISE_CAMPUS_SIMILAR_*).",
-                "Classroom lighting is monitor-only in this prototype, so the classroom figure assumes shutdown permission would be granted.",
+                "Timetable rooms allow lights, fans, projectors and lab workstations to be switched off once the room is empty; Classroom B stays monitor-only to show a protected case.",
                 config.SOURCES["tariff"], config.SOURCES["emission"]]}
 
 
@@ -543,17 +549,40 @@ def college_sources(admin=Admin):
 
 # ---------------------------------------------------------------- simulation controls (admin only)
 
+def step(db, run, start):
+    end = start+STEP
+    sample(db,run,start)
+    actions.measure(db,run,start,end)
+    actions.expire(db,run,end)
+    scan(db,run,end)
+    forecasting.save(db,run,end)
+    return end
+
+
 @app.post("/api/simulation/advance")
 def advance(cmd: ClockCommand, admin=Admin):
     with transaction(True) as db:
         run,start = check_clock(db,cmd)
-        end = start+STEP
-        sample(db,run,start)
-        actions.measure(db,run,start,end)
-        actions.expire(db,run,end)
-        scan(db,run,end)
-        forecasting.save(db,run,end)
-        return {"run":run,"clock":end.isoformat()}
+        return {"run":run,"clock":step(db,run,start).isoformat()}
+
+
+class JumpCommand(ClockCommand):
+    until: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+@app.post("/api/simulation/jump")
+def jump(cmd: JumpCommand, admin=Admin):
+    """Advance 15 minutes at a time to a later clock time today (or tomorrow if it has passed), at most 24 hours."""
+    hour, minute = map(int, cmd.until.split(":"))
+    with transaction(True) as db:
+        run,now = check_clock(db,cmd)
+        target = now.replace(hour=hour, minute=minute - minute % 15, second=0, microsecond=0)
+        if target <= now: target += timedelta(days=1)
+        while now < target:
+            now = step(db,run,now)
+        pending = db.execute("SELECT COUNT(*) FROM recommendations WHERE run=? AND status='pending'",(run,)).fetchone()[0]
+        return {"run":run,"clock":now.isoformat(),
+                "reason":f"Jumped to {now.strftime('%H:%M')} IST. {pending} recommendation{'s' if pending != 1 else ''} awaiting approval."}
 
 
 @app.post("/api/simulation/occupancy")

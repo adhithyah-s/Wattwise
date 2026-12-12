@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {request, setCsrf, AuthError, go} from './api/client';
 import Welcome from './pages/Welcome';
-import Login from './pages/Login';
+import Login, {ResetPassword} from './pages/Login';
 import {AnalystWorkspace} from './pages/Workspace';
 import SetupWizard from './pages/SetupWizard';
 import Dashboard from './pages/Dashboard';
@@ -93,6 +93,12 @@ function SimulationBar({sim}) {
     {error && <span role="alert" className="notice bad">{error}</span>}
     <button disabled={!clock || busy} onClick={() => act('/simulation/reset', clock, 'Simulation reset.')}>Reset</button>
     <button disabled={!clock || busy} onClick={() => act('/simulation/occupancy', {...clock, room: 'lab-a', occupants: 1}, 'Returning occupant simulated in Computer Lab A.')}>Returning occupant (Lab A)</button>
+    <select aria-label="Jump to a demo case" disabled={!clock || busy} value="" onChange={e => e.target.value && act('/simulation/jump', {...clock, until: e.target.value})}>
+      <option value="">Jump to a demo case…</option>
+      <option value="13:00">13:00 · CVR 411C and Room 402 left on after class</option>
+      <option value="16:30">16:30 · Computer Lab A workstations left on</option>
+      <option value="18:30">18:30 · after the Lab A case</option>
+    </select>
     <button className="primary" disabled={!clock || busy} onClick={() => act('/simulation/advance', clock)}>Advance 15 min</button>
   </div>;
 }
@@ -107,15 +113,18 @@ function App() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const lock = useRef(false);
+  const signedIn = useRef(false);
+  useEffect(() => { signedIn.current = !!admin; }, [admin]);
 
   useEffect(() => {
     request('/auth/session').then(a => { setCsrf(a.csrf); setAdmin(a); }).catch(() => setAdmin(null));
-    const out = e => { setAdmin(null); setCsrf(''); setExpired(e.detail || 'Sign in again.'); };
+    // Only say "expired" when someone was actually signed in; a first visit is simply signed out.
+    const out = e => { if (signedIn.current) setExpired(e.detail || 'Sign in again.'); signedIn.current = false; setAdmin(null); setCsrf(''); };
     window.addEventListener('wattwise:signed-out', out);
     return () => window.removeEventListener('wattwise:signed-out', out);
   }, []);
 
-  const isPublic = path === '/' || path === '/login' || path === '/register';
+  const isPublic = path === '/' || path === '/login' || path === '/register' || path === '/reset';
   useEffect(() => {
     if (admin === null && !isPublic && window.location.hash !== '#/') go('/login');
     if (admin && isPublic) go('/dashboard');
@@ -149,6 +158,7 @@ function App() {
 
   if (admin === undefined) return <p className="loading">Checking session…</p>;
   if (path === '/' && !admin) return <Welcome/>;
+  if (path === '/reset' && !admin) return <ResetPassword/>;
   if (path === '/register' && !admin) return <SetupWizard onComplete={a => { setAdmin(a); setExpired(''); go('/dashboard'); }}/>;
   if (admin?.role === 'Campus Energy Analyst') return <AnalystWorkspace admin={admin} path={path} signOut={signOut}/>;
   if (!admin) return <Login expired={expired} onSignedIn={a => { setCsrf(a.csrf); setExpired(''); setAdmin(a); go('/dashboard'); }}/>;

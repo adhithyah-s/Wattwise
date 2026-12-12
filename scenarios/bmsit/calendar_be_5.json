@@ -32,7 +32,7 @@
     {"start": "2026-12-14", "end": "2026-12-14", "title": "Finalization of CCA2", "kind": "academic"},
     {"start": "2026-12-16", "end": "2026-12-18", "title": "Internal Assessment 2", "kind": "assessment"},
     {"start": "2026-12-23", "end": "2026-12-23", "title": "Withdrawal of the courses", "kind": "administrative"},
-    {"start": "2026-12-25", "end": "2026-12-25", "title": "Date highlighted red on the calendar (no event text printed)", "kind": "highlighted"},
+    {"start": "2026-12-25", "end": "2026-12-25", "title": "Christmas (date marked red on the college calendar)", "kind": "holiday"},
     {"start": "2026-12-26", "end": "2026-12-26", "title": "Last date to enter IA2 marks in Contineo portal", "kind": "administrative"},
     {"start": "2026-12-28", "end": "2026-12-28", "title": "Faculty Feedback-2 by students", "kind": "academic"},
     {"start": "2026-12-30", "end": "2026-12-30", "title": "Freezing of CIE marks and attendance in Contineo portal", "kind": "administrative"},

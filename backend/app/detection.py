@@ -9,10 +9,11 @@ from .simulator import ROOMS, STEP, at_minute, sessions, state
 def evidence(db, run, key, now):
     room = ROOMS[key]
     spans = sessions(key, now.date())
-    if not spans or not room["session"] or now.weekday() >= 5:
+    if not spans or not (room["session"] or room.get("timetable_room")) or now.weekday() >= 5:
         return None
     end = at_minute(now,spans[-1][1])
-    horizon = at_minute(now,room["base_end"])
+    # Timetable rooms have no fixed closing time: staff usually switch off within 90 minutes of the last class.
+    horizon = at_minute(now,room["base_end"]) if room["base_end"] else end + timedelta(minutes=90)
     if now - 2 * STEP < end or now >= horizon:
         return None
     occupants, equipment = state(db,run,key,now)
@@ -38,10 +39,10 @@ def return_history(db, run, key, now):
     start = now - timedelta(weeks=7)
     while day >= start.date():
         spans = sessions(key, day)
-        if spans and room["session"]:
+        if spans and (room["session"] or room.get("timetable_room")):
             t0 = datetime.combine(day, datetime.min.time(), tzinfo=now.tzinfo)
             begin = t0 + timedelta(minutes=spans[-1][1]) + 3 * STEP
-            end = t0 + timedelta(minutes=room["base_end"])
+            end = t0 + timedelta(minutes=room["base_end"] or spans[-1][1] + 90)
             row = db.execute("SELECT MAX(occupants) FROM readings WHERE run=? AND room=? AND time>=? AND time<=?",
                              (run, key, begin.isoformat(), end.isoformat())).fetchone()
             if row[0] is not None:

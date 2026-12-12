@@ -38,3 +38,7 @@
 .ww-home footer a {color:white;}
 @media(max-width:700px){.ww-home header{height:66px}.ww-hero{min-height:54svh}.ww-views,.ww-gallery{grid-template-columns:1fr;gap:15px}.ww-gallery figure:nth-child(n){grid-column:auto}.ww-gallery figure:nth-child(2) div,.ww-gallery figure:nth-child(3) div{max-width:240px}.ww-home footer{display:grid;gap:12px}}
 @media(prefers-reduced-motion:reduce){.ww-gallery img{transition:none}}
+.ww-actions { display:flex; gap:10px; align-items:center; }
+.ww-signup { padding:8px 22px; border-radius:999px; text-transform:uppercase; letter-spacing:.08em; font-size:14px; background:var(--blue); color:white; border:1px solid var(--blue); }
+.ww-signup:hover,.ww-signup:focus-visible { filter:brightness(1.08); text-decoration:none; }
+@media (max-width:520px){ .ww-signup,.ww-login{ padding:7px 14px; font-size:12px; } }

@@ -53,10 +53,10 @@ function CampusWeather() {
   const failed = state.error || state.data?.failed;
   let note = failed ? 'Weather temporarily unavailable' : 'Fetching weather…';
   if (current) {
-    note = <>{condition(current.weather_code)} · {time(current.as_of)} IST<br/>
+    note = <>{condition(current.weather_code)} · real time {time(current.as_of)} IST, not the simulation clock<br/>
       {failed && 'Last available · '}<a href="https://open-meteo.com/" rel="noreferrer" target="_blank">Open-Meteo</a></>;
   }
-  return <Stat label="Current campus weather" value={current ? current.temperature_c : '—'} unit={current ? '°C' : ''} note={note}/>;
+  return <Stat label="Live weather (real time)" value={current ? current.temperature_c : '—'} unit={current ? '°C' : ''} note={note}/>;
 }
 
 function Main({d}) {
@@ -110,7 +110,7 @@ function Main({d}) {
       <Card title="Academic calendar" aside={<Tag kind="verified"/>}>
         <p className="muted small">Today ({date(d.clock)}): {d.calendar_today.instructional ? 'instructional day' : 'no classes'}{d.calendar_today.events.length ? ' · ' + d.calendar_today.events.join('; ') : ''}</p>
         <ul className="events">{d.calendar_events.map(e => <li key={e.start + e.title} className={'ev ' + e.kind}>
-          <span className="ev-date">{e.start === e.end ? e.start.slice(5) : e.start.slice(5) + ' → ' + e.end.slice(5)}</span>
+          <span className="ev-date">{e.start === e.end ? shortDate(e.start) : shortDate(e.start) + ' – ' + shortDate(e.end)}</span>
           <span>{e.title}</span><span className="pill">{e.kind}</span></li>)}</ul>
         <p className="muted small">Source: <a href={d.calendar_events[0]?.source} target="_blank" rel="noreferrer">B.E. V Semester calendar 2026-27 (Odd)</a>, marked Tentative by the college. <a href="#/dashboard/calendar">Month and year views →</a></p>
       </Card>
@@ -166,3 +166,5 @@ function RoomsView({d}) {
     </Card>
   </>;
 }
+
+const shortDate = iso => new Date(iso + 'T12:00:00+05:30').toLocaleDateString('en-GB', {timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short'});

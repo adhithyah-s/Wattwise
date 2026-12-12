@@ -71,6 +71,8 @@ def equipment_window(key, day):
         # Simulated: staff switch lights on before the first class and often leave them on afterwards.
         # The lag is random per room and day (seeded), so it is not recoverable from model features.
         lag = rng(key, day.isoformat()).choice([0, 0, 15, 15, 30, 45, 60, 90])
+        if key == "cvr-411c" and day == START.date():
+            lag = 90  # Demo day: the lab's workstations are left on after the last lab, a second actionable case.
         return spans[0][0] - 15, spans[-1][1] + lag
     if day.weekday() < 5 and college.day_context(day)["instructional"]:
         return 540, room["base_end"]

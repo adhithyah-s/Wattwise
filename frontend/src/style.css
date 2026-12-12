@@ -321,3 +321,6 @@ code.key { word-break: break-all; }
 .account-menu .account-popup { background: var(--surface, #fff); backdrop-filter: none; display: grid; gap: 8px; justify-items: start; width: min(260px, 88vw); }
 .account-menu .account-popup p { margin: 0 0 4px; }
 .account-menu .account-popup button { padding-left: 0; }
+.recovery-code { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.recovery-code code { font-size: 20px; letter-spacing: .08em; padding: 8px 12px; background: var(--surface-2, #f1f4f8); border-radius: 6px; }
+.flag-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }

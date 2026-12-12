@@ -15,7 +15,7 @@ export function useData(path, revision) {
 
 export function Loader({state, children}) {
   if (state.error) return <div className="message bad" role="alert">{state.error}</div>;
-  if (!state.data) return <p className="loading" aria-live="polite">Loading…</p>;
+  if (!state.data) return <SlowLoading/>;
   return children(state.data);
 }
 
@@ -26,7 +26,7 @@ export function Tabs({items, current}) {
 
 export function Status({value}) {
   const tone = {'Review needed': 'warn', 'Check meter': 'bad', 'Waste suspected': 'warn status-centered', 'Protected': 'info',
-    'After-hours occupancy': 'info', blocked: 'bad', executed: 'good', rejected: '', expired: ''}[value] ?? '';
+    'After-hours occupancy': 'info', 'Class just ended': 'info', blocked: 'bad', executed: 'good', rejected: '', expired: ''}[value] ?? '';
   return <span className={'status ' + tone}>{value}</span>;
 }
 
@@ -44,4 +44,11 @@ export function Card({title, aside, children, className = ''}) {
 export function Stat({label, value, unit, note, tag}) {
   return <div className="stat"><span className="stat-label">{label}{tag}</span>
     <span className="stat-value">{value}{unit && <small> {unit}</small>}</span>{note && <span className="stat-note">{note}</span>}</div>;
+}
+
+/** Loading text that explains itself if the wait gets long (the forecast model trains once after start-up). */
+export function SlowLoading() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 2500); return () => clearTimeout(t); }, []);
+  return <p className="loading" aria-live="polite">{slow ? 'Preparing the forecast model. The first load after starting WattWise takes about 15 seconds…' : 'Loading…'}</p>;
 }

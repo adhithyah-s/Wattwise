@@ -25,7 +25,7 @@ function Plans({d, act, busy}) {
   return <>
     {d.pending.length ? d.pending.map(rec => <Recommendation key={rec.id} rec={rec} act={act} busy={busy}/>) :
       <Card title="No action awaiting approval">
-        <p>A recommendation appears after the detector sees two consecutive complete intervals with zero occupancy and load above the idle threshold after scheduled use. Advance the simulation to 16:30 IST to see Computer Lab A's actionable case.</p>
+        <p>A recommendation appears after the detector sees two consecutive complete intervals with zero occupancy and load above the idle threshold after scheduled use. Use “Jump to a demo case” in the bar above: 13:00 IST for the BMSIT lab CVR 411C and Room 402, or 16:30 IST for Computer Lab A.</p>
         {d.history[0] && <p>Latest decision: <b>{d.history[0].room_name}</b> · <Status value={d.history[0].outcome}/> · {d.history[0].reason} <a href="#/optimization/history">Open action history →</a></p>}
       </Card>}
     <Card title="Rooms the planner will not switch off" aside={<span className="muted">Checked against every room right now</span>}>

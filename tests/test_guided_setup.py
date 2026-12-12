@@ -150,3 +150,49 @@ class WorkspaceViews(GuidedSetup):
         lab = next(r for r in data["forecast_rooms"] if r["room"] == "lab-1")
         self.assertEqual((lab["slots"], lab["kwh"]), (96, 24.0))
         self.assertEqual(len(data["forecast_series"]), 96)
+
+
+class ForecastAndActions(GuidedSetup):
+    """New accounts get a LightGBM forecast from their own readings and a switch-off loop with measured savings."""
+
+    def readings(self, days, kw_after_class=2.2):
+        start = at(9) - timedelta(days=days)
+        rows = []
+        for i in range(4 * 24 * days + 1):
+            t = start + timedelta(minutes=15 * i)
+            local = t.astimezone(IST)
+            busy = local.weekday() == 0 and 9 <= local.hour < 16
+            kw = 2.4 if busy else (kw_after_class if local.weekday() == 0 and 16 <= local.hour < 18 else 0.2)
+            rows.append(f"lab-1,{t.isoformat()},{kw},{30 if busy else 0}")
+        return "room,interval_end,kw,occupants\n" + "\n".join(rows)
+
+    def save_readings(self, csv_text):
+        workspace = self.api.get("/api/account/workspace").json()
+        setup = dict(workspace["setup"])
+        setup["datasets"] = {**setup["datasets"], "readings": csv_text}
+        saved = self.api.post(f"/api/account/workspace?revision={workspace['revision']}", json=setup)
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+    def test_two_days_of_readings_give_a_lightgbm_forecast(self):
+        self.register()
+        self.save_readings(self.readings(15))
+        data = self.api.get("/api/account/workspace").json()
+        lab = next(r for r in data["forecast_rooms"] if r["room"] == "lab-1")
+        self.assertEqual((lab["method"], lab["slots"]), ("LightGBM", 96))
+        self.assertLess(lab["mae_model"], 0.3)
+        self.assertEqual(len(data["forecast_series"]), 96)
+        self.assertTrue(next(c for c in data["checklist"] if c["key"] == "history")["done"])
+
+    def test_switch_off_is_recorded_and_savings_measured(self):
+        self.register()
+        self.clock.return_value = at(17)
+        self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 2.2})
+        done = self.api.post("/api/account/actions", json={"room": "lab-1", "decision": "switched_off", "equipment": ["Workstations"]})
+        self.assertEqual(done.status_code, 200, done.text)
+        self.clock.return_value = at(17, 30)
+        self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 0.2})
+        data = self.api.get("/api/account/workspace").json()
+        action, = data["actions"]
+        self.assertEqual((action["status"], action["measured_kwh"]), ("Measuring", 0.5))
+        self.assertEqual(data["savings"]["measured_kwh"], 0.5)
+        self.assertEqual(self.api.post("/api/account/actions", json={"room": "lab-1", "decision": "switched_off"}).status_code, 409)

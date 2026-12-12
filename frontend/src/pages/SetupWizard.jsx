@@ -65,7 +65,7 @@ function CsvUpload({label, value, onChange, onError}) {
 
 export default function SetupWizard({onComplete}) {
   const [step, setStep] = useState(0);
-  const [account, setAccount] = useState({name: '', email: '', password: ''});
+  const [account, setAccount] = useState({name: '', email: '', email2: '', password: ''});
   const [campus, setCampus] = useState({campus: '', timezone: 'Asia/Kolkata', tariff: '8', emissions: '0.71', outdoor_weather: undefined});
   const [rooms, setRooms] = useState([{uid: uid(), name: '', type: 'Classroom', capacity: ''}]);
   const [blocks, setBlocks] = useState([]);
@@ -78,6 +78,7 @@ export default function SetupWizard({onComplete}) {
   const [busy, setBusy] = useState(false);
   const [keys, setKeys] = useState(null);
   const [makeKeys, setMakeKeys] = useState(null);
+  const [saved, setSaved] = useState(false);
   const wantKeys = makeKeys ?? mode === 'sensor';
   const [session, setSession] = useState(null);
 
@@ -103,6 +104,7 @@ export default function SetupWizard({onComplete}) {
   function check() {
     if (step === 0) {
       if (!account.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email.trim())) return 'Enter your full name and a valid email.';
+      if (account.email2.trim().toLowerCase() !== account.email.trim().toLowerCase()) return 'The two email addresses do not match. Your email is your login, so check it carefully.';
       if (account.password.length < 10) return 'Use a password of at least 10 characters.';
       if (!campus.campus.trim()) return 'Enter your campus name.';
       if (!(Number(campus.tariff) >= 0) || !(Number(campus.emissions) >= 0) || campus.tariff === '' || campus.emissions === '') return 'Enter the tariff and emissions factor as numbers.';
@@ -138,23 +140,30 @@ export default function SetupWizard({onComplete}) {
   async function create() {
     setBusy(true); setError('');
     try {
-      const result = await request('/auth/register', {...account, ...campus, tariff: Number(campus.tariff), emissions: Number(campus.emissions),
+      const {email2, ...details} = account;
+      const result = await request('/auth/register', {...details, ...campus, tariff: Number(campus.tariff), emissions: Number(campus.emissions),
         occupancy_mode: mode, datasets: datasets()});
       setCsrf(result.csrf);
-      if (!wantKeys) { onComplete(result); return; }
       const made = [];
+      if (wantKeys)
       for (const [i, r] of rooms.entries()) made.push({name: r.name, room: ids[i], key: (await request('/account/devices/key?room=' + encodeURIComponent(ids[i]), {})).key});
       setSession(result); setKeys(made);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
 
   if (keys) return <main className="page account-page">
-    <h1>Your room device keys</h1>
-    <p>Copy each key into the meter or people counter for that room now. For safety, keys are shown only once. You can make a new key, or delete one, any time from the profile menu under Campus data.</p>
-    <div className="card scroll"><table><thead><tr><th>Room</th><th>Room ID</th><th>Key</th></tr></thead>
-      <tbody>{keys.map(k => <tr key={k.room}><td>{k.name}</td><td><code>{k.room}</code></td><td><code className="key">{k.key}</code></td></tr>)}</tbody></table></div>
-    <p className="small">Each sensor sends JSON such as <code>{'{"interval_end": "<time>", "occupants": 12}'}</code> to <code>POST {location.origin}/api/campus/readings</code> with the header <code>X-Device-Key</code>.</p>
-    <button className="primary big" onClick={() => onComplete(session)}>Go to my dashboard</button>
+    <h1>Your account is ready</h1>
+    <section className="card recovery"><h2>Save your recovery code</h2>
+      <p>If you forget your password, this code lets you set a new one from the login page. Write it down or store it in a password manager. It is shown only now.</p>
+      <p className="recovery-code"><code>{session.recovery_code}</code> <button type="button" onClick={() => navigator.clipboard?.writeText(session.recovery_code)}>Copy</button></p>
+      <label className="choice-inline"><input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)}/><span>I have saved my recovery code</span></label>
+    </section>
+    {keys.length > 0 && <section className="card"><h2>Your room device keys</h2>
+      <p>Copy each key into the meter or people counter for that room now. Keys are shown only once. You can make a new key, or delete one, any time from the profile menu under Campus data.</p>
+      <div className="scroll"><table><thead><tr><th>Room</th><th>Room ID</th><th>Key</th></tr></thead>
+        <tbody>{keys.map(k => <tr key={k.room}><td>{k.name}</td><td><code>{k.room}</code></td><td><code className="key">{k.key}</code></td></tr>)}</tbody></table></div>
+      <p className="small">Each sensor sends JSON such as <code>{'{"interval_end": "<time>", "occupants": 12}'}</code> to <code>POST {location.origin}/api/campus/readings</code> with the header <code>X-Device-Key</code>.</p></section>}
+    <button className="primary big" disabled={!saved} onClick={() => onComplete(session)}>Go to my dashboard</button>
   </main>;
 
   const field = (obj, set, key, label, props = {}) => <label>{label}
@@ -172,7 +181,8 @@ export default function SetupWizard({onComplete}) {
         <fieldset><legend>Your account</legend>
           <div className="form-grid">
             {field(account, setAccount, 'name', 'Full name', {required: true, maxLength: 100, autoComplete: 'name'})}
-            {field(account, setAccount, 'email', 'Email', {type: 'email', required: true, maxLength: 64, autoComplete: 'email'})}
+            {field(account, setAccount, 'email', 'Email (this is your login)', {type: 'email', required: true, maxLength: 64, autoComplete: 'email'})}
+            {field(account, setAccount, 'email2', 'Type your email again', {type: 'email', required: true, maxLength: 64, autoComplete: 'off'})}
             <label>Password<input type="password" value={account.password} required minLength="10" maxLength="256" autoComplete="new-password"
               aria-describedby="password-hint" onChange={e => setAccount(a => ({...a, password: e.target.value}))}/>
               <span id="password-hint" className="hint">At least 10 characters.</span></label>

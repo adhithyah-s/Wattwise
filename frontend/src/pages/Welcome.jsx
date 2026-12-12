@@ -18,7 +18,7 @@ const figures = [
 ];
 export default function Welcome() {
   return <div className="ww-home">
-    <header><span className="brand"><span className="mark" aria-hidden="true"/>WattWise</span><a className="ww-login" href="#/login">Login</a></header>
+    <header><span className="brand"><span className="mark" aria-hidden="true"/>WattWise</span><nav className="ww-actions"><a className="ww-signup" href="#/register">Create account</a><a className="ww-login" href="#/login">Login</a></nav></header>
     <main>
       <section className="ww-hero"><h1>WattWise</h1><p>Campus energy monitoring, forecasting and optimization.</p></section>
       <section className="ww-story"><h2>Where does the campus use <em>energy</em> after class?</h2>
@@ -29,6 +29,6 @@ export default function Welcome() {
         <div className="ww-gallery">{figures.map(([src,title,caption])=><figure key={title}><div><img src={src} alt={caption}/></div><figcaption><strong>{title}</strong>{caption}</figcaption></figure>)}</div>
       </section>
     </main>
-    <footer><strong>WattWise</strong><span>Campus energy prototype</span><span>Timetable and calendar from published college records. Meter readings, occupancy, weather and savings are simulated.</span><a href="#/login">Account login →</a></footer>
+    <footer><strong>WattWise</strong><span>Campus energy prototype</span><span>Timetable and calendar from published college records. Meter readings, occupancy, weather and savings are simulated.</span><a href="#/register">Create an account →</a><a href="#/login">Account login →</a></footer>
   </div>;
 }
