@@ -1,8 +1,8 @@
 import React, {useEffect, useState} from 'react';
 import {go, request, setCsrf} from '../api/client';
 
-import {DeviceConnections,SignalTable} from './DeviceConnections';
-import OutdoorWeather, {WeatherSummary} from './OutdoorWeather';
+import OutdoorWeather from './OutdoorWeather';
+import {OccupancyChoice} from './SetupWizard';
 
 const examples = {
   rooms: 'lab-1,Computer Lab,Teaching lab,30,0.4',
@@ -44,7 +44,7 @@ function RowEntry({columns, csv, append}) {
   </details>;
 }
 
-export function CampusForm({initial, revision, onComplete}) {
+export function CampusForm({initial, revision, onComplete, embedded}) {
   const editing = !!initial;
   const [values,setValues] = useState(initial || blank);
   const [fields,setFields] = useState([]);
@@ -63,9 +63,10 @@ export function CampusForm({initial, revision, onComplete}) {
       onComplete(result);
     } catch(e) {setError(e.message);} finally {setBusy(false);}
   }
-  return <main className="page account-page"><a href={editing?'#/dashboard':'#/login'}>← {editing?'Workspace':'Login'}</a>
+  const Wrap = embedded ? React.Fragment : 'main';
+  return <Wrap {...(embedded ? {} : {className: 'page account-page'})}>{!embedded && <><a href={editing?'#/dashboard':'#/login'}>← {editing?'Workspace':'Login'}</a>
     <h1>{editing?'Edit campus data':'Create an analysis account'}</h1>
-    <p>{editing?'Update your records or replace a dataset with a CSV.':'Create a private campus workspace. Start with one room. Connect meters and occupancy counters from your dashboard after signup.'}</p>
+    <p>{editing?'Update your records or replace a dataset with a CSV.':'Create a private campus workspace. Start with one room. Connect meters and occupancy counters from your dashboard after signup.'}</p></>}
     <form onSubmit={save}>
       {!editing && <fieldset><legend>Account details</legend>
         <label>Full name<input name="name" required maxLength="100" autoComplete="name"/></label>
@@ -77,6 +78,7 @@ export function CampusForm({initial, revision, onComplete}) {
           <label key={key}>{label}<input required type={i>1?'number':'text'} step="any" min="0" value={values[key]} onChange={e=>change(key,e.target.value)}/></label>)}
       </fieldset>
       <OutdoorWeather value={values.outdoor_weather} onChange={v=>change('outdoor_weather',v)}/>
+      <fieldset><legend>Occupancy source</legend><OccupancyChoice value={values.occupancy_mode||'timetable'} onChange={v=>change('occupancy_mode',v)}/></fieldset>
       {fields.filter(({key})=>key!=='weather' && (editing || key!=='readings')).map(({key,label,columns})=>{
         const header=columns.replaceAll('?','');
         return <fieldset key={key}><legend>{label}{key==='rooms'?' · required':''}</legend><p>{help[key]}</p>
@@ -92,47 +94,5 @@ export function CampusForm({initial, revision, onComplete}) {
       })}
       {error && <p role="alert" className="message bad">{error}</p>}
       <button className="primary big" disabled={busy || !fields.length}>{busy?'Saving…':editing?'Save campus data':'Create account'}</button>
-    </form></main>;
-}
-
-function Records({rows}) {
-  if(!rows.length)return <p>No records yet.</p>;
-  const columns=[...new Set(rows.slice(0,300).flatMap(Object.keys))];
-  return <div className="scroll tall"><table><thead><tr>{columns.map(c=><th key={c}>{c.replaceAll('_',' ')}</th>)}</tr></thead>
-    <tbody>{rows.slice(0,300).map((r,i)=><tr key={i}>{columns.map(c=><td key={c}>{r[c]??'—'}</td>)}</tr>)}</tbody></table>
-    {rows.length>300 && <p>Showing the first 300 of {rows.length} records.</p>}</div>;
-}
-
-export function AnalystWorkspace({admin,path,signOut}) {
-  const [data,setData]=useState(null), [error,setError]=useState('');
-  const refresh=async()=>{const next=await request('/account/workspace');setData(next);setError('');};
-  useEffect(()=>{
-    let active=true,timer;
-    async function poll(){
-      try {const next=await request('/account/workspace');if(active){setData(next);setError('');}}
-      catch(e){if(active)setError(e.message);}
-      finally {if(active && path!=='/setup')timer=setTimeout(poll,30000);}
-    }
-    poll();
-    return ()=>{active=false;clearTimeout(timer);};
-  },[admin.campus_id,path]);
-  if(!data)return <p role="status">{error || 'Loading campus…'}</p>;
-  const edit=path==='/setup';
-  return <><header className="taskbar"><a className="brand" href="#/dashboard"><span className="mark"/>WattWise</a>
-    <nav>{[['/dashboard','Dashboard'],['/forecasting','Forecasting'],['/optimization','Optimization']].map(([url,title])=><a key={url} href={'#'+url} aria-current={path===url?'page':undefined}>{title}</a>)}</nav>
-    <details className="utility"><summary>{admin.name}</summary><div className="account-popup"><p>{admin.role}</p><a href="#/setup">Edit campus data</a><button onClick={signOut}>Log out</button></div></details></header>
-    {edit?<CampusForm initial={data.setup} revision={data.revision} onComplete={async()=>{await refresh();go('/dashboard');}}/>:
-      <main className="page">{error && <p role="alert">Refresh failed. Showing the last loaded data. {error}</p>}<h1>{data.setup.campus}</h1><p>{data.setup.timezone} · <a href="#/setup">Edit campus data</a></p>
-      {path==='/forecasting'?<section className="card"><h2>Next 24 hours · weekly baseline</h2><p>Each estimate uses the same room’s reading one week earlier, starting after the latest recorded interval. Collect or upload a week of history to fill more slots.</p><Records rows={data.forecast}/></section>:
-      path==='/optimization'?<section className="card"><h2>Intervals to review</h2><p>The latest reading for each room is checked against its weekly timetable. An empty room outside its schedule with demand more than 0.15 kW above idle appears here.</p><Records rows={data.flags}/></section>:
-      <>
-      <section className="card"><h2>Current campus weather</h2>{data.current_weather ? <><WeatherSummary value={data.current_weather} timezone={data.setup.timezone}/>
-      <p>{data.current_weather.source==='Manual'?'Manual reading. Set the campus location in Edit campus data for automatic updates.':
-        data.weather_failed?'Weather refresh unavailable. Showing the last available reading.':
-        Date.now()-Date.parse(data.current_weather.as_of)>1800000?'Stale provider reading. Weather is checked every 15 minutes.':'Weather and hourly forecasts refresh every 15 minutes.'}</p></> : <p><a href="#/setup">Set your campus location</a> in the Campus weather section to see current conditions here.</p>}</section>
-      <div className="stats">{[['Energy in recorded intervals',data.kwh,'kWh'],['Estimated cost',data.cost,'₹'],['Estimated emissions',data.co2,'kg CO₂']].map(([title,num,unit])=><div className="stat" key={title}><span>{title}</span><strong>{num.toLocaleString(undefined,{maximumFractionDigits:2})} {unit}</strong></div>)}</div>
-      <SignalTable rows={data.signals} timezone={data.setup.timezone}/>
-      <DeviceConnections rooms={data.tables.rooms} devices={data.devices} refresh={refresh}/>
-
-      {Object.entries(help).map(([key])=><section className="card" key={key}><h2>{({rooms:'Rooms',readings:'Meter readings',equipment:'Equipment',timetable:'Timetable',calendar:'Academic calendar',weather:'Weather forecast'})[key]}</h2><Records rows={data.tables[key]||[]}/></section>)}</>}</main>}</>;
+    </form></Wrap>;
 }

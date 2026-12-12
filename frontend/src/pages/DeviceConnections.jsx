@@ -8,13 +8,13 @@ export function SignalTable({rows, timezone}) {
     <div className="scroll"><table><thead><tr>{['Room','Signal','Value','Reading time','Received','Source','Status'].map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{rows.map(r=>{
       const age=Date.now()-Date.parse(r.last_reading);
-      const status=!r.last_reading?'Awaiting data':age<0?'Future timestamp':age>1800000?'Stale':'Current';
+      const status=r.source==='Timetable estimate'?'Estimated':!r.last_reading?'Awaiting data':age<0?'Future timestamp':age>1800000?'Stale':'Current';
       return <tr key={r.room+r.signal}><td>{r.room}</td><td>{r.signal}</td><td>{r.value??'—'}</td><td>{time(r.last_reading)}</td>
-        <td>{time(r.received)}</td><td>{r.source??'—'}</td><td>{status}</td></tr>;
+        <td>{time(r.received)}</td><td>{r.source??'—'}{r.basis?' · '+r.basis:''}</td><td>{status}</td></tr>;
     })}</tbody></table></div></section>;
 }
 
-export function DeviceConnections({rooms,devices,refresh}) {
+export function DeviceConnections({rooms,devices,refresh,open}) {
   const [room,setRoom]=useState(''),[token,setToken]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const selected=room || rooms[0]?.room;
   const connected=devices.includes(selected);
@@ -27,7 +27,7 @@ export function DeviceConnections({rooms,devices,refresh}) {
     } catch(e){setError(e.message);} finally {setBusy(false);}
   }
   const end=new Date(Math.floor(Date.now()/900000)*900000).toISOString();
-  return <details className="card"><summary>Connect a room meter or occupancy counter</summary>
+  return <details className="card" open={open}><summary>Connect a room meter or occupancy counter</summary>
     <p>Choose a room and give its key to the device or meter gateway that sends readings.</p>
     <label>Room <select disabled={busy} value={selected} onChange={e=>{setRoom(e.target.value);setToken('');setError('');}}>
       {rooms.map(r=><option key={r.room} value={r.room}>{r.name} ({r.room})</option>)}</select></label>{' '}

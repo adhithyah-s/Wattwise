@@ -1,82 +1,129 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1170" viewBox="0 0 1080 1170" role="img" aria-labelledby="title desc">
-<title id="title">WattWise V1 prototype architecture</title>
-<desc id="desc">The operator controls a local simulation through React and FastAPI. Room readings feed forecasting and waste detection. A planner ranks eligible actions. Approval is revalidated before the simulator changes equipment. A paired replay measures savings over completed intervals. SQLite stores run-scoped evidence, decisions and savings.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1390" viewBox="0 0 1080 1390" role="img" aria-labelledby="title desc">
+<title id="title">WattWise architecture</title>
+<desc id="desc">Admin demo and analyst accounts use one React front end and one FastAPI server. BMSIT timetables and calendar, the simulator, real devices with keys and live Open-Meteo weather feed the backend. The admin demo forecasts demand, detects after-hours waste, plans by lowest expected cost, revalidates at approval, switches off eligible equipment and measures savings; data quality checks device rows. Analyst accounts are set up in seven steps; each room's occupancy comes from a fresh sensor, CSV or typed count, else a timetable estimate, and drives weekly-baseline waste flags. Everything is stored in one SQLite database.</desc>
 <defs>
   <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#426578"/></marker>
   <style>
     text{font-family:Segoe UI,Arial,sans-serif;fill:#173448}
-    .title{font-size:36px;font-weight:700}.sub{font-size:18px}.stage{font-size:15px;font-weight:bold;letter-spacing:1px;fill:#11655d}
-    .name{font-size:21px;font-weight:650}.body{font-size:17px}
-    .box{fill:white;stroke:#abc0c9;stroke-width:1.5}.flow{fill:none;stroke:#426578;stroke-width:2.2;marker-end:url(#arrow)}
+    .title{font-size:36px;font-weight:700}.sub{font-size:17px}.stage{font-size:14px;font-weight:bold;letter-spacing:1px;fill:#11655d}
+    .name{font-size:19px;font-weight:650}.body{font-size:15.5px}
+    .box{fill:white;stroke:#abc0c9;stroke-width:1.5}.box.accent{fill:#eef6f4;stroke:#7fb3aa}
+    .flow{fill:none;stroke:#426578;stroke-width:2.2;marker-end:url(#arrow)}
   </style>
 </defs>
-<rect width="1080" height="1170" fill="#f6f9fa"/>
+<rect width="1080" height="1390" fill="#f6f9fa"/>
 <g transform="translate(36,0)">
-<text x="0" y="57" class="title">WattWise prototype architecture</text>
-<text x="0" y="89" class="sub">Round 2 · One demo laptop · Three simulated rooms · 15-minute intervals</text>
-<rect class="box" x="0" y="120" width="440" height="103" rx="10"/>
-<text x="18" y="148" class="stage">OPERATOR  /  REACT</text>
-<text x="18" y="179" class="name">Overview · Room detail · Action history</text>
-<text x="18" y="205" class="body">Inspect evidence, decide, advance or reset the run.</text>
-<rect class="box" x="548" y="120" width="460" height="103" rx="10"/>
-<text x="566" y="148" class="stage">LOCAL BACKEND  /  FASTAPI</text>
-<text x="566" y="179" class="name">Query and command routes</text>
-<text x="566" y="205" class="body">Validate requests. Return run time and results.</text>
-<path d="M442 175H546" class="flow" marker-start="url(#arrow)"/>
-<text x="468" y="164" class="body">HTTP</text>
-<text x="0" y="267" class="stage">SIMULATION AND ANALYSIS  /  BACKEND MODULES</text>
-<rect class="box" x="0" y="288" width="320" height="102" rx="10"/>
-<text x="16" y="322" class="name">Seeded scenarios</text>
-<text x="16" y="349" class="body">Inventory, schedules, weather,</text>
-<text x="16" y="373" class="body">occupancy and device telemetry</text>
-<rect class="box" x="420" y="288" width="588" height="102" rx="10"/>
-<text x="438" y="322" class="name">Simulator · clock and equipment state</text>
-<text x="438" y="349" class="body">Advance one interval. Emit room kW, occupancy, temperature,</text>
-<text x="438" y="373" class="body">quality and interval end time under the active run ID.</text>
-<path d="M321 342H418" class="flow"/><path d="M778 224V286" class="flow"/>
-<rect class="box" x="0" y="446" width="438" height="115" rx="10"/>
-<text x="16" y="478" class="name">Forecasting</text>
-<text x="16" y="507" class="body">Past loads, schedule and forecast weather</text>
-<text x="16" y="531" class="body">→ weekly baseline and LightGBM → 96 predictions</text>
-<text x="16" y="552" class="body">per room for the overview.</text>
-<rect class="box" x="508" y="446" width="500" height="115" rx="10"/>
-<text x="525" y="478" class="name">After-hours detection</text>
-<text x="525" y="507" class="body">Flag two complete empty-room intervals above idle</text>
-<text x="525" y="531" class="body">after class. Attach timestamps and device evidence.</text>
-<text x="525" y="552" class="body">Missing or stale readings keep the case pending.</text>
-<path d="M540 391V418H220V444" class="flow"/><path d="M758 391V444" class="flow"/>
-<rect class="box" x="508" y="604" width="500" height="106" rx="10"/>
-<text x="525" y="638" class="name">Planner · compare the same time horizon</text>
-<text x="525" y="667" class="body">Keep on, switch off now, or defer one interval.</text>
-<text x="525" y="691" class="body">Rank feasible plans by kWh. Protect essential loads.</text>
-<path d="M758 562V602" class="flow"/>
-<rect class="box" x="0" y="604" width="438" height="106" rx="10"/>
-<text x="16" y="638" class="name">Agent · explain the recommendation</text>
-<text x="16" y="667" class="body">Show evidence, alternatives, expiry and estimated</text>
-<text x="16" y="691" class="body">savings in Room detail. A template can render it.</text>
-<path d="M507 655H440" class="flow"/>
-<text x="0" y="760" class="stage">OPERATOR DECISION  /  POST THROUGH FASTAPI</text>
-<path d="M425 711V777" class="flow"/>
-<rect class="box" x="0" y="779" width="438" height="112" rx="10"/>
-<text x="16" y="811" class="name">Actions · revalidate at approval</text>
-<text x="16" y="839" class="body">Check occupancy, freshness, permissions and expiry.</text>
-<text x="16" y="865" class="body">Log rejection or a blocked decision with its reason.</text>
-<rect class="box" x="508" y="779" width="500" height="112" rx="10"/>
-<text x="525" y="811" class="name">Simulator · apply once at the boundary</text>
-<text x="525" y="839" class="body">Change only eligible workstations. Keep networking</text>
-<text x="525" y="865" class="body">powered. Persist execution and its audit event together.</text>
-<path d="M439 837H506" class="flow"/>
-<rect class="box" x="508" y="930" width="500" height="95" rx="10"/>
-<text x="525" y="962" class="name">Measure completed intervals</text>
-<text x="525" y="990" class="body">Reference kWh − post-action kWh, using identical</text>
-<text x="525" y="1013" class="body">occupancy and weather. Save once per action and interval.</text>
-<path d="M758 892V928" class="flow"/>
-<text x="16" y="962" class="name">Lab A · worked example</text>
-<text x="16" y="990" class="body">At approval: 4.0 kWh estimated over two hours.</text>
-<text x="16" y="1013" class="body">After 15 minutes: 0.5 kWh saved in simulation.</text>
-<rect x="0" y="1060" width="1008" height="88" rx="10" fill="#dceeea"/>
-<text x="16" y="1091" class="name">SQLite · shared backend storage</text>
-<text x="16" y="1118" class="body">Room and equipment records · readings · forecasts · recommendations · action events · savings intervals</text>
-<text x="16" y="1140" class="body">FastAPI reads these records for the dashboard. Reset starts a new run with isolated counters.</text>
-<path d="M758 1026V1058" class="flow"/>
-</g></svg>
+<text x="0" y="57" class="title">WattWise architecture</text>
+<text x="0" y="89" class="sub">One laptop · 7 demo rooms (3 scenario + 4 BMSIT timetable rooms) · analyst accounts · 15-minute intervals</text>
+<rect class="box" x="0" y="116" width="490" height="150" rx="10"/>
+<text x="16" y="144" class="stage">ADMIN DEMO  /  REACT</text>
+<text x="16" y="174" class="name">Operations console</text>
+<text x="16" y="201" class="body">Dashboard: overview, rooms, timetable, calendar,</text>
+<text x="16" y="224" class="body">data quality · Forecasting · Optimization</text>
+<text x="16" y="247" class="body">Simulation bar: advance 15 min, reset, return</text>
+<rect class="box" x="518" y="116" width="490" height="150" rx="10"/>
+<text x="534" y="144" class="stage">ANALYST ACCOUNT  /  REACT</text>
+<text x="534" y="174" class="name">7-step setup, then a private workspace</text>
+<text x="534" y="201" class="body">Account · rooms · schedule · holidays · occupancy</text>
+<text x="534" y="224" class="body">· equipment · review. Workspace: Rooms right now,</text>
+<text x="534" y="247" class="body">Set count now, room device keys, readings, flags</text>
+<path d="M245 268V300" class="flow" marker-start="url(#arrow)"/>
+<path d="M763 268V300" class="flow" marker-start="url(#arrow)"/>
+<rect class="box" x="0" y="302" width="1008" height="112" rx="10"/>
+<text x="16" y="330" class="stage">LOCAL BACKEND  /  FASTAPI</text>
+<text x="16" y="360" class="name">One server: sessions, CSRF and per-route roles</text>
+<text x="16" y="387" class="body">/api/* admin demo  ·  /api/account/* analyst workspace  ·  /api/ingest and /api/campus/readings with device keys</text>
+<text x="0" y="450" class="stage">DATA IN</text>
+<rect class="box" x="0" y="464" width="240" height="124" rx="10"/>
+<text x="16" y="492" class="name">BMSIT records</text>
+<text x="16" y="519" class="body">Timetables and academic</text>
+<text x="16" y="542" class="body">calendar (published PDFs)</text>
+<text x="16" y="565" class="body">college.py</text>
+<rect class="box" x="256" y="464" width="240" height="124" rx="10"/>
+<text x="272" y="492" class="name">Simulator</text>
+<text x="272" y="519" class="body">Meters, occupancy and</text>
+<text x="272" y="542" class="body">telemetry for 7 rooms</text>
+<text x="272" y="565" class="body">simulator.py · floor.json</text>
+<rect class="box" x="512" y="464" width="240" height="124" rx="10"/>
+<text x="528" y="492" class="name">Real devices</text>
+<text x="528" y="519" class="body">ESP32 or meter gateway</text>
+<text x="528" y="542" class="body">posts with a device key</text>
+<text x="528" y="565" class="body">ingestion.py · live.py</text>
+<rect class="box" x="768" y="464" width="240" height="124" rx="10"/>
+<text x="784" y="492" class="name">Live weather</text>
+<text x="784" y="519" class="body">Open-Meteo current and</text>
+<text x="784" y="542" class="body">hourly, cached 15 min</text>
+<text x="784" y="565" class="body">live.py</text>
+<path d="M504 416V462" class="flow"/>
+<text x="0" y="624" class="stage">ADMIN DEMO PIPELINE</text>
+<rect class="box" x="0" y="638" width="320" height="140" rx="10"/>
+<text x="16" y="666" class="name">Forecasting</text>
+<text x="16" y="693" class="body">LightGBM per room vs weekly</text>
+<text x="16" y="716" class="body">baseline. Held-out week, 3-fold</text>
+<text x="16" y="739" class="body">rolling check, 80% interval.</text>
+<text x="16" y="762" class="body">forecasting.py</text>
+<rect class="box" x="336" y="638" width="320" height="140" rx="10"/>
+<text x="352" y="666" class="name">Waste detection</text>
+<text x="352" y="693" class="body">Two complete empty intervals</text>
+<text x="352" y="716" class="body">after class, load above idle.</text>
+<text x="352" y="739" class="body">Readings kept as evidence.</text>
+<text x="352" y="762" class="body">detection.py</text>
+<rect class="box" x="672" y="638" width="336" height="140" rx="10"/>
+<text x="688" y="666" class="name">Planner</text>
+<text x="688" y="693" class="body">Shut down now · defer · keep.</text>
+<text x="688" y="716" class="body">Lowest expected cost: kWh × ₹7.20</text>
+<text x="688" y="739" class="body">+ P(someone returns) × ₹50.</text>
+<text x="688" y="762" class="body">planner.py · agent.py explains</text>
+<rect class="box accent" x="672" y="796" width="336" height="140" rx="10"/>
+<text x="688" y="824" class="name">Approval</text>
+<text x="688" y="851" class="body">Admin approves or rejects. The</text>
+<text x="688" y="874" class="body">server re-checks 5 conditions;</text>
+<text x="688" y="897" class="body">any failure is blocked with a</text>
+<text x="688" y="920" class="body">reason. actions.py</text>
+<rect class="box" x="336" y="796" width="320" height="140" rx="10"/>
+<text x="352" y="824" class="name">Switch-off and measurement</text>
+<text x="352" y="851" class="body">Only eligible kit; protected</text>
+<text x="352" y="874" class="body">loads stay on. Saved kWh, ₹ and</text>
+<text x="352" y="897" class="body">CO₂ measured per interval.</text>
+<text x="352" y="920" class="body">simulator.py · actions.py</text>
+<rect class="box" x="0" y="796" width="320" height="140" rx="10"/>
+<text x="16" y="824" class="name">Data quality</text>
+<text x="16" y="851" class="body">Per-room simulated coverage.</text>
+<text x="16" y="874" class="body">Device rows validated, repeats</text>
+<text x="16" y="897" class="body">ignored, bad rows quarantined.</text>
+<text x="16" y="920" class="body">ingestion.py</text>
+<path d="M216 590V636" class="flow"/>
+<path d="M376 590V636" class="flow"/>
+<path d="M658 708H670" class="flow"/>
+<path d="M840 780V794" class="flow"/>
+<path d="M670 866H658" class="flow"/>
+<text x="0" y="972" class="stage">ANALYST WORKSPACE  /  accounts.py · live.py</text>
+<rect class="box" x="0" y="986" width="320" height="140" rx="10"/>
+<text x="16" y="1014" class="name">Campus dataset</text>
+<text x="16" y="1041" class="body">Rooms, schedule, holidays,</text>
+<text x="16" y="1064" class="body">equipment and occupancy mode,</text>
+<text x="16" y="1087" class="body">saved privately per account.</text>
+<rect class="box" x="336" y="986" width="320" height="140" rx="10"/>
+<text x="352" y="1014" class="name">Occupancy per room</text>
+<text x="352" y="1041" class="body">A fresh count wins (sensor, CSV</text>
+<text x="352" y="1064" class="body">or Set count now, &lt; 30 min).</text>
+<text x="352" y="1087" class="body">Else timetable: full in class,</text>
+<text x="352" y="1110" class="body">empty otherwise and on holidays.</text>
+<rect class="box" x="672" y="986" width="336" height="140" rx="10"/>
+<text x="688" y="1014" class="name">Forecast and waste flags</text>
+<text x="688" y="1041" class="body">Weekly baseline from readings.</text>
+<text x="688" y="1064" class="body">Flag: empty room outside its</text>
+<text x="688" y="1087" class="body">schedule, &gt; 0.15 kW above idle.</text>
+<path d="M322 1056H334" class="flow"/>
+<path d="M658 1056H670" class="flow"/>
+<rect class="box" x="0" y="1146" width="1008" height="112" rx="10"/>
+<text x="16" y="1174" class="stage">STORAGE  /  SQLITE</text>
+<text x="16" y="1204" class="name">One local database: runtime/wattwise.sqlite3</text>
+<text x="16" y="1231" class="body">Demo: runs · readings · forecasts · recommendations · action events · savings · sessions</text>
+<text x="16" y="1254" class="body">Devices and accounts: measurements · quarantine · accounts · device keys · samples · typed counts · weather</text>
+<rect class="box accent" x="0" y="1274" width="1008" height="96" rx="10"/>
+<text x="16" y="1302" class="name">Lab A worked example (simulated)</text>
+<text x="16" y="1329" class="body">16:30: class ended 16:00, 0 people, 2.4 kW against 0.4 kW idle → switch off workstations, keep networking.</text>
+<text x="16" y="1352" class="body">Estimated 4.0 kWh = ₹28.80 = 2.91 kg CO₂ to 18:30 · measured 0.5 kWh per interval, 4.0 kWh in total.</text>
+</g>
+</svg>

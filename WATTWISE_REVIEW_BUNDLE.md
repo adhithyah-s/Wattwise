@@ -320,11 +320,11 @@ React reads the FastAPI backend. The backend owns the simulation clock, SQLite r
 
 ### Prototype architecture diagram
 
-![WattWise V1 architecture showing the operator dashboard, FastAPI, simulation inputs, forecasting, detection, planning, approval, execution, savings measurement and SQLite storage](./WattWise_V1_Architecture.svg)
+![WattWise architecture showing the admin demo console and analyst accounts on one FastAPI server, inputs from BMSIT records, the simulator, keyed devices and live weather, the demo pipeline from forecasting to measured savings, data quality, the analyst workspace with occupancy sources, and SQLite storage](./WattWise_V1_Architecture.svg)
 
 [Open the full-size diagram](./WattWise_V1_Architecture.svg)
 
-Follow Lab A through the diagram. At 16:30 the detector has two qualifying readings. The planner compares three actions and the agent presents the evidence in Room detail. When the operator approves, FastAPI passes the decision to `actions.py` for a fresh eligibility check. A returning occupant blocks execution. If the check passes, the simulator switches off the workstations and preserves networking power. At 16:45, Action history can display the first 0.5 kWh saved. The forecast follows a parallel path to the campus overview.
+Follow Lab A through the diagram. At 16:30 the detector has two qualifying readings. The planner compares three actions and the agent presents the evidence in Room detail. When the operator approves, FastAPI passes the decision to `actions.py` for a fresh eligibility check. A returning occupant blocks execution. If the check passes, the simulator switches off the workstations and preserves networking power. At 16:45, Action history can display the first 0.5 kWh saved. The forecast follows a parallel path to the campus overview. The diagram also shows the analyst path: a new account is set up in seven steps, each room's occupancy comes from a fresh sensor, CSV or typed count (otherwise a timetable estimate), and a room that is empty outside its schedule and drawing more than 0.15 kW above idle is flagged.
 
 ### Repository layout
 

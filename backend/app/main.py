@@ -612,10 +612,41 @@ def data_quality(admin=Admin):
         run = active(db)
         sim = db.execute("""SELECT COUNT(*), SUM(kw IS NULL), SUM(quality != 'complete') FROM readings WHERE run=?""",
                          (run["id"],)).fetchone()
+        per_room = {r[0]: r for r in db.execute(
+            """SELECT room, COUNT(*), MIN(time), MAX(time), SUM(kw IS NULL), SUM(quality != 'complete'),
+                      SUM(occupants IS NULL) FROM readings WHERE run=? GROUP BY room""", (run["id"],))}
+        rooms = []
+        for key, room in ROOMS.items():
+            r = per_room.get(key)
+            first, last = (datetime.fromisoformat(r[2]), datetime.fromisoformat(r[3])) if r else (None, None)
+            expected = int((last - first).total_seconds() // 900) + 1 if r else 0
+            rooms.append({"room": key, "name": room["name"], "rows": r[1] if r else 0,
+                          "first": r[2] if r else None, "last": r[3] if r else None,
+                          "missing_intervals": max(0, expected - r[1]) if r else 0,
+                          "missing_kw": r[4] if r else 0, "not_complete": r[5] if r else 0,
+                          "missing_occupancy": r[6] if r else 0})
         return {"ingested": ingestion.quality(db),
                 "simulation": {"readings": sim[0], "missing_kw": sim[1] or 0, "not_complete": sim[2] or 0,
-                               "label": "Simulated readings for the current run"},
+                               "label": "Simulated readings for the current run", "rooms": rooms},
                 "devices": [{"device_id": d["device_id"], "rooms": d["rooms"]} for d in ingestion.devices().values()]}
+
+
+def sample_batch(now):
+    """A small device batch for the demo: four good Lab A readings and three rows the checks reject."""
+    end = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+    good = [{"room": "lab-a", "interval_end": (end - STEP * i).isoformat(), "kw": kw, "occupants": 0,
+             "temperature_c": 27.4} for i, kw in zip(range(4, 0, -1), (2.41, 2.39, 0.42, 0.40))]
+    bad = [{"room": "lab-a", "interval_end": (end - STEP * 5 + timedelta(minutes=7)).isoformat(), "kw": 2.4, "occupants": 0},
+           {"room": "lab-a", "interval_end": (end - STEP * 6).isoformat(), "kw": 2.4, "occupants": 0, "mac": "aa:bb:cc:dd:ee:ff"},
+           {"room": "lab-a", "interval_end": (end - STEP * 7).isoformat(), "kw": 999, "occupants": 0}]
+    return good + bad
+
+
+@app.post("/api/data-quality/sample")
+def load_sample(admin=Admin):
+    now = datetime.now(ingestion.IST)
+    with transaction(True) as db:
+        return {"source": "admin:sample", **ingestion.ingest(db, sample_batch(now), "admin:sample", None, now)}
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])

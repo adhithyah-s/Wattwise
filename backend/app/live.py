@@ -20,6 +20,8 @@ DDL = (
        PRIMARY KEY(owner,room))""",
     """CREATE TABLE IF NOT EXISTS campus_samples (owner TEXT,room TEXT,stamp TEXT,
        kw REAL,occupants INTEGER,kw_received TEXT,occupants_received TEXT,PRIMARY KEY(owner,room,stamp))""",
+    """CREATE TABLE IF NOT EXISTS campus_manual (owner TEXT,room TEXT,stamp TEXT,
+       kw REAL,occupants INTEGER,entered TEXT,PRIMARY KEY(owner,room,stamp))""",
     """CREATE TABLE IF NOT EXISTS campus_weather (location TEXT PRIMARY KEY,checked TEXT,
        payload TEXT,failed INTEGER)""",
 )
@@ -81,13 +83,33 @@ def receive(key, sample):
     return {"accepted":True}
 
 
+def manual(owner,room,occupants,kw=None):
+    """A count typed on the dashboard. It replaces any earlier value for the same moment."""
+    entered=now().replace(microsecond=0)
+    with transaction(True) as db:
+        initialize(db)
+        setup=json.loads(db.execute("SELECT setup FROM analyst_accounts WHERE campus_id=?",(owner,)).fetchone()[0])
+        if room not in rooms(setup): raise HTTPException(404,"Unknown room.")
+        if kw is None:
+            db.execute("""INSERT INTO campus_manual VALUES (?,?,?,?,?,?) ON CONFLICT(owner,room,stamp)
+                DO UPDATE SET occupants=excluded.occupants,entered=excluded.entered""",
+                       (owner,room,entered.isoformat(),None,occupants,entered.isoformat()))
+        else:
+            # A meter value typed now stands for the 15-minute interval that just ended; the count goes with it as one row.
+            interval=entered.replace(minute=entered.minute//15*15,second=0)
+            db.execute("""INSERT INTO campus_manual VALUES (?,?,?,?,?,?) ON CONFLICT(owner,room,stamp)
+                DO UPDATE SET kw=excluded.kw,occupants=excluded.occupants,entered=excluded.entered""",
+                       (owner,room,interval.isoformat(),kw,occupants,entered.isoformat()))
+    return {"saved":True,"room":room,"occupants":occupants,"kw":kw,"time":entered.isoformat()}
+
+
 def merged_readings(db,owner,setup,uploaded):
     initialize(db)
     allowed=rooms(setup)
     records={}
     for row in uploaded:
         stamp=datetime.fromisoformat(row["interval_end"]).astimezone(timezone.utc).isoformat()
-        records[row["room"],stamp]={**row,"source":"CSV"}
+        records[row["room"],stamp]={**row,"source":"CSV","kw_source":"CSV","occupants_source":"CSV"}
     for row in db.execute("SELECT * FROM campus_samples WHERE owner=? ORDER BY stamp",(owner,)):
         if row["room"] not in allowed: continue
         key=(row["room"],row["stamp"])
@@ -96,7 +118,18 @@ def merged_readings(db,owner,setup,uploaded):
             if row[field] is not None:
                 record[field]=str(row[field])
                 record[field+"_received"]=row[field+"_received"]
+                record[field+"_source"]="Device"
         record.update(source="Device",received=max(row["kw_received"] or "",row["occupants_received"] or ""))
+    for row in db.execute("SELECT * FROM campus_manual WHERE owner=? ORDER BY stamp",(owner,)):
+        if row["room"] not in allowed: continue
+        key=(row["room"],row["stamp"])
+        record=records.setdefault(key,{"room":key[0],"interval_end":key[1]})
+        for field in ("kw","occupants"):
+            if row[field] is not None:
+                record[field]=str(row[field])
+                record[field+"_received"]=row["entered"]
+                record[field+"_source"]="Manual"
+        record.update(source="Manual",received=row["entered"])
     ordered=sorted(records.values(),key=lambda r:datetime.fromisoformat(r["interval_end"]),reverse=True)
     current=[]
     latest={}
@@ -108,11 +141,13 @@ def merged_readings(db,owner,setup,uploaded):
             r=latest.get((room,field))
             current.append({"room":room,"signal":label,"value":r[field] if r else None,
                 "last_reading":r["interval_end"] if r else None,"received":r.get(field+"_received") if r else None,
-                "source":("Device" if r.get(field+"_received") else "CSV") if r else None})
+                "source":r.get(field+"_source","CSV") if r else None})
     devices=[r[0] for r in db.execute("SELECT room FROM campus_devices WHERE owner=?",(owner,))]
     for record in ordered:
         record.pop("kw_received", None)
         record.pop("occupants_received", None)
+        record.pop("kw_source", None)
+        record.pop("occupants_source", None)
     return ordered,current,devices
 
 

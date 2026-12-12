@@ -37,8 +37,12 @@ export function LineChart({points, series, unit, nowIndex, height = 260, label, 
   const y = v => bottom - v * (bottom - plotTop) / top;
   const path = key => points.map((p, i) => p[key] == null ? '' :
     ((i && points[i - 1][key] != null) ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[key]).toFixed(1)).join(' ');
-  const tickEvery = width < 520 ? 48 : 24;
-  const ticks = points.map((p, i) => i).filter(i => i % tickEvery === 0 || i === points.length - 1);
+  // Label whole clock hours (every 6 h, or 12 h on narrow screens) so axis times never look offset from the clock.
+  const tickHours = width < 520 ? 12 : 6;
+  const ticks = points.map((p, i) => i).filter(i => {
+    const t = time(points[i].time);
+    return t.endsWith(':00') && Number(t.slice(0, 2)) % tickHours === 0;
+  });
   function move(e) {
     const box = e.currentTarget.getBoundingClientRect();
     const i = Math.round((e.clientX - box.left - left) / (right - left) * (points.length - 1));
@@ -51,8 +55,8 @@ export function LineChart({points, series, unit, nowIndex, height = 260, label, 
       <text x="0" y="-8" className="axis-unit">{unit}</text>
       {[0, .25, .5, .75, 1].map(f => <g key={f}><line x1={left} x2={right} y1={y(top * f)} y2={y(top * f)} className="grid"/>
         <text x={left - 6} y={y(top * f) + 4} textAnchor="end" className="tick">{fmt(top * f, 1)}</text></g>)}
-      {nowIndex != null && <g><line x1={x(nowIndex)} x2={x(nowIndex)} y1={plotTop} y2={bottom} className="now-line"/>
-        <text x={x(nowIndex) + 4} y={plotTop + 10} className="tick">Simulation now</text></g>}
+      {nowIndex != null && nowIndex >= 0 && <g><line x1={x(nowIndex)} x2={x(nowIndex)} y1={plotTop} y2={bottom} className="now-line"/>
+        <text x={x(nowIndex) + 4} y={plotTop + 10} className="tick now-label">Simulation now · {time(points[nowIndex].time)}</text></g>}
       {band && (() => {
         const idx = points.map((p, i) => i).filter(i => points[i].lo != null);
         if (!idx.length) return null;

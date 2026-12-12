@@ -1,0 +1,152 @@
+"""New accounts get occupancy from the timetable, a sensor, a CSV or a count typed on the dashboard."""
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from backend.app import live
+from backend.app.main import app
+
+IST = timezone(timedelta(hours=5, minutes=30))
+MONDAY = datetime(2026, 12, 14, tzinfo=IST)
+
+
+def at(hour, minute=0, day=MONDAY):
+    return (day + timedelta(hours=hour, minutes=minute)).astimezone(timezone.utc)
+
+
+def wizard_body(email="guided@example.org", mode="timetable", calendar=""):
+    # The shape the guided setup sends: idle power and class details left empty.
+    return {"name": "Guided User", "email": email, "password": "guided-setup-password",
+            "campus": "Guided Campus", "tariff": 8, "emissions": 0.71, "occupancy_mode": mode,
+            "datasets": {
+                "rooms": "room,name,type,capacity,idle_kw\nlab-1,Computer Lab,Lab,30,\nroom-2,Room 2,Classroom,60,",
+                "timetable": "room,weekday,start,end,department,semester,section,subject,effective_from\n"
+                             "lab-1,Monday,09:00,16:00,,,,,\nroom-2,Monday,09:00,12:00,,,,,",
+                "calendar": calendar or "date,event,type",
+                "equipment": "room,equipment,category,rated_kw,current_kw,state,essential,shutdown_permitted\n"
+                             "lab-1,Network switch,General,0.2,0.2,on,true,false\n"
+                             "lab-1,Workstations,General,2.0,2.0,on,false,true"}}
+
+
+class GuidedSetup(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.enterContext(patch.dict(os.environ, WATTWISE_DB=str(Path(tmp.name) / "guided.db")))
+        self.api = self.enterContext(TestClient(app))
+        self.clock = self.enterContext(patch.object(live, "now"))
+        self.clock.return_value = at(10)
+
+    def register(self, **kwargs):
+        response = self.api.post("/api/auth/register", json=wizard_body(**kwargs))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.api.headers["X-CSRF-Token"] = response.json()["csrf"]
+
+    def occupancy(self, room="lab-1"):
+        data = self.api.get("/api/account/workspace").json()
+        return next(s for s in data["signals"] if s["room"] == room and s["signal"] == "Occupancy (people)"), data
+
+    def test_timetable_estimate_fills_every_room(self):
+        self.register()
+        signal, data = self.occupancy()
+        self.assertEqual(data["setup"]["occupancy_mode"], "timetable")
+        self.assertEqual((signal["value"], signal["source"], signal["basis"]), ("30", "Timetable estimate", "Class scheduled"))
+        self.clock.return_value = at(13)
+        self.assertEqual(self.occupancy("room-2")[0]["value"], "0")
+        self.assertEqual(self.occupancy("lab-1")[0]["value"], "30")
+
+    def test_holiday_means_empty(self):
+        self.register(calendar="date,event,type\n2026-12-14,Founders day,holiday")
+        signal, _ = self.occupancy()
+        self.assertEqual((signal["value"], signal["basis"]), ("0", "Closed day: Founders day"))
+
+    def test_fresh_account_gets_waste_flag_from_meter_alone(self):
+        self.register()
+        key = self.api.post("/api/account/devices/key?room=lab-1").json()["key"]
+        self.clock.return_value = at(18, 10)
+        sent = self.api.post("/api/campus/readings", json={"interval_end": at(18).isoformat(), "kw": 2.2},
+                             headers={"X-Device-Key": key})
+        self.assertEqual(sent.status_code, 200, sent.text)
+        flags = self.api.get("/api/account/workspace").json()["flags"]
+        # Idle load comes from the essential network switch (0.2 kW), so 2.0 kW is excess.
+        self.assertEqual([(f["room"], f["excess_kw"], f["occupancy_source"]) for f in flags],
+                         [("lab-1", 2.0, "Timetable estimate")])
+
+    def test_set_count_now_overrides_the_estimate(self):
+        self.register()
+        self.clock.return_value = at(18, 10)
+        saved = self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 5, "kw": 2.2})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        signal, data = self.occupancy()
+        self.assertEqual((signal["value"], signal["source"]), ("5", "Manual"))
+        self.assertEqual(data["flags"], [])
+        self.clock.return_value = at(18, 12)
+        self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0})
+        flags = self.api.get("/api/account/workspace").json()["flags"]
+        self.assertEqual([(f["room"], f["occupancy_source"]) for f in flags], [("lab-1", "Manual")])
+        self.assertEqual(self.api.post("/api/account/rooms/count", json={"room": "nope", "occupants": 1}).status_code, 404)
+        self.assertEqual(self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": -1}).status_code, 422)
+        del self.api.headers["X-CSRF-Token"]
+        self.assertEqual(self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 1}).status_code, 403)
+
+    def test_sensor_mode_waits_for_the_device(self):
+        self.register(mode="sensor")
+        signal, _ = self.occupancy()
+        self.assertIsNone(signal["value"])
+        self.assertEqual(self.api.post("/api/auth/register", json=wizard_body("x@example.org", "guess")).status_code, 422)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class WorkspaceViews(GuidedSetup):
+    """The friendly views a new account sees: room status, flag advice, a week of waste and the forecast."""
+
+    def test_empty_account_has_a_checklist_and_no_errors(self):
+        self.register()
+        data = self.api.get("/api/account/workspace").json()
+        self.assertEqual([r["status"] for r in data["rooms_now"]], ["No power reading", "No power reading"])
+        self.assertEqual(data["forecast_series"], [])
+        self.assertEqual({c["key"] for c in data["checklist"] if not c["done"]}, {"power", "history", "weather"})
+
+    def test_flag_suggests_switch_off_and_costs_it(self):
+        self.register()
+        self.clock.return_value = at(17)
+        self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 2.2})
+        data = self.api.get("/api/account/workspace").json()
+        flag, = data["flags"]
+        self.assertEqual(flag["switch_off"], [{"equipment": "Workstations", "kw": 2.0}])
+        self.assertEqual((flag["excess_kw"], flag["hourly_inr"]), (2.0, 16.0))
+        self.assertEqual(data["rooms_now"][0]["status"], "Wasting power")
+        self.assertEqual(data["waste_week"][0]["kwh"], 0.5)
+
+    def test_measured_empty_room_without_schedule_is_flagged(self):
+        self.register()
+        self.clock.return_value = at(10)
+        self.api.post("/api/account/rooms/count", json={"room": "room-2", "occupants": 0, "kw": 1.0})
+        self.clock.return_value = at(13)
+        self.api.post("/api/account/rooms/count", json={"room": "room-2", "occupants": 0, "kw": 1.0})
+        rooms = [f["room"] for f in self.api.get("/api/account/workspace").json()["flags"]]
+        self.assertEqual(rooms, ["room-2"])
+
+    def test_week_of_readings_fills_the_forecast(self):
+        self.register()
+        start = at(9) - timedelta(days=7)
+        rows = "\n".join(f"lab-1,{(start + timedelta(minutes=15 * i)).isoformat()},1.0,5" for i in range(4 * 24 * 7 + 1))
+        body = wizard_body()
+        body["datasets"]["readings"] = "room,interval_end,kw,occupants\n" + rows
+        workspace = self.api.get("/api/account/workspace").json()
+        setup = {k: v for k, v in workspace["setup"].items()}
+        setup["datasets"] = body["datasets"]
+        saved = self.api.post(f"/api/account/workspace?revision={workspace['revision']}", json=setup)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        data = self.api.get("/api/account/workspace").json()
+        lab = next(r for r in data["forecast_rooms"] if r["room"] == "lab-1")
+        self.assertEqual((lab["slots"], lab["kwh"]), (96, 24.0))
+        self.assertEqual(len(data["forecast_series"]), 96)

@@ -1,0 +1,267 @@
+import React, {useEffect, useState} from 'react';
+import {fmt, inr, co2, request, go, askPassword} from '../api/client';
+import {PasswordPrompt} from '../components/ConfirmPassword';
+import {LineChart, BarChart} from '../components/charts';
+import {CampusForm} from './Accounts';
+import {DeviceConnections, SignalTable} from './DeviceConnections';
+import {WeatherSummary} from './OutdoorWeather';
+
+const NAV = [['/dashboard', 'Dashboard'], ['/forecasting', 'Forecasting'], ['/optimization', 'Optimization']];
+const STATUS_TONE = {'In use': 'info', 'Class time': 'info', 'Wasting power': 'warn', 'Check: no schedule': 'warn', 'Empty, idle': 'good', 'No power reading': '', 'No people count': ''};
+
+function useClock(timezone) {
+  return {
+    time: iso => iso ? new Date(iso).toLocaleTimeString('en-GB', {timeZone: timezone, hour: '2-digit', minute: '2-digit'}) : '–',
+    stamp: iso => iso ? new Date(iso).toLocaleString('en-GB', {timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '–',
+    date: iso => iso ? new Date(iso + (iso.length === 10 ? 'T00:00:00' : '')).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'}) : '–',
+  };
+}
+
+export function AnalystWorkspace({admin, path, signOut}) {
+  const [data, setData] = useState(null), [error, setError] = useState('');
+  const refresh = async () => { const next = await request('/account/workspace'); setData(next); setError(''); };
+  useEffect(() => {
+    let active = true, timer;
+    async function poll() {
+      try { const next = await request('/account/workspace'); if (active) { setData(next); setError(''); } }
+      catch (e) { if (active) setError(e.message); }
+      finally { if (active && path !== '/setup') timer = setTimeout(poll, 30000); }
+    }
+    poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [admin.campus_id, path]);
+  if (!data) return <p className="loading" role="status">{error || 'Loading your campus…'}</p>;
+  const edit = path === '/setup';
+  const page = path === '/forecasting' ? 'forecasting' : path === '/optimization' ? 'optimization' : 'dashboard';
+  return <div className="app">
+    <header className="taskbar">
+      <a className="brand" href="#/dashboard"><span className="mark" aria-hidden="true"/>WattWise</a>
+      <nav aria-label="Primary">{NAV.map(([url, title]) => <a key={url} href={'#' + url} aria-current={!edit && path === url ? 'page' : undefined}>{title}</a>)}</nav>
+      <details className="utility account-menu"><summary>{admin.name} <span aria-hidden="true">▾</span></summary>
+        <div className="account-popup"><p className="small"><b>{admin.name}</b><br/><span className="muted">{admin.campus_id.toLowerCase()}</span><br/><span className="muted">{admin.role}</span></p>
+          <a href="#/setup" onClick={e => e.currentTarget.closest('details').open = false}>Campus data <span className="muted small">(password)</span></a><button className="ghost" onClick={signOut}>Log out</button></div></details>
+    </header>
+    <PasswordPrompt/>
+    {edit ? <CampusDataPage d={data} refresh={refresh} admin={admin} signOut={signOut}/> :
+      <main className="page">
+        {error && <p role="alert" className="message bad">Could not refresh. Showing the last loaded data. {error}</p>}
+        <div className="page-head"><div><p className="eyebrow">{data.setup.campus}</p>
+          <h1>{{dashboard: 'Campus dashboard', forecasting: 'Next 24 hours', optimization: 'Waste and actions'}[page]}</h1></div>
+          <p className="small muted">{data.setup.timezone} · <a href="#/setup">Edit campus data</a></p></div>
+        {page === 'forecasting' ? <Forecast d={data}/> : page === 'optimization' ? <Optimize d={data}/> : <Dashboard d={data} refresh={refresh}/>}
+      </main>}
+  </div>;
+}
+
+function GettingStarted({items}) {
+  const left = items.filter(i => !i.done);
+  if (!left.length) return null;
+  return <section className="card getting-started"><h2>Getting started · {items.length - left.length} of {items.length} done</h2>
+    <p className="small muted">Finish these to get the most from WattWise. Each one unlocks more of the dashboard.</p>
+    <ul className="steps-list">{items.map(i => <li key={i.key} className={i.done ? 'done' : ''}><span aria-hidden="true">{i.done ? '✓' : '○'}</span>
+      {i.done ? i.label : <a href={i.key === 'power' ? '#/dashboard' : '#/setup'} onClick={i.key === 'power' ? e => { e.preventDefault(); document.getElementById('rooms-now')?.scrollIntoView({behavior: 'smooth'}); } : undefined}>{i.label}</a>}</li>)}</ul>
+  </section>;
+}
+
+function Dashboard({d, refresh}) {
+  const c = useClock(d.setup.timezone);
+  const wasting = d.flags.length;
+  return <>
+    <GettingStarted items={d.checklist}/>
+    <div className="stats">
+      <div className="stat"><span className="stat-label">Rooms wasting power now</span>
+        <span className="stat-value">{wasting}</span><span className="stat-note">{wasting ? <a href="#/optimization">See what to switch off →</a> : 'Nothing to act on right now'}</span></div>
+      <div className="stat"><span className="stat-label">Energy recorded</span><span className="stat-value">{fmt(d.kwh, 1)}<small> kWh</small></span>
+        <span className="stat-note">{d.history.first ? c.date(d.history.first.slice(0, 10)) + ' to ' + c.date(d.history.last.slice(0, 10)) : 'No readings yet'}</span></div>
+      <div className="stat"><span className="stat-label">Estimated cost</span><span className="stat-value">{inr(d.cost)}</span><span className="stat-note">at ₹{d.setup.tariff}/kWh</span></div>
+      <div className="stat"><span className="stat-label">Estimated emissions</span><span className="stat-value">{co2(d.co2)}</span><span className="stat-note">at {d.setup.emissions} kg CO₂/kWh</span></div>
+    </div>
+    <RoomsNow d={d} refresh={refresh}/>
+    <section className="card"><h2>Campus weather</h2>{d.current_weather ? <><WeatherSummary value={d.current_weather} timezone={d.setup.timezone}/>
+      <p className="small muted">{d.current_weather.source === 'Manual' ? 'Manual reading. Set the campus location in Edit campus data for automatic updates.' :
+        d.weather_failed ? 'Weather refresh unavailable. Showing the last available reading.' : 'Live weather, refreshed every 15 minutes.'}</p></> :
+      <p><a href="#/setup">Set your campus location</a> to see live weather here.</p>}</section>
+    <SignalTable rows={d.signals.map(s => ({...s, room: (d.rooms_now.find(r => r.room === s.room) || {}).name || s.room}))} timezone={d.setup.timezone}/>
+    <DeviceConnections rooms={d.tables.rooms} devices={d.devices} refresh={refresh} open={d.setup.occupancy_mode === 'sensor' && !d.devices.length}/>
+    <CampusData d={d}/>
+  </>;
+}
+
+function RoomsNow({d, refresh}) {
+  const c = useClock(d.setup.timezone);
+  const [entry, setEntry] = useState({}), [message, setMessage] = useState({}), [busy, setBusy] = useState('');
+  async function save(room) {
+    const e = entry[room] || {};
+    if (!/^\d+$/.test(e.occupants || '')) { setMessage(m => ({...m, [room]: 'Enter a whole number of people.'})); return; }
+    if (e.kw && !(Number(e.kw) >= 0)) { setMessage(m => ({...m, [room]: 'Enter power as a number of kW.'})); return; }
+    setBusy(room);
+    try {
+      await request('/account/rooms/count', {room, occupants: Number(e.occupants), ...(e.kw ? {kw: Number(e.kw)} : {})});
+      setEntry(x => ({...x, [room]: {}})); setMessage(m => ({...m, [room]: 'Saved.'})); await refresh();
+    } catch (err) { setMessage(m => ({...m, [room]: err.message})); } finally { setBusy(''); }
+  }
+  const note = {timetable: 'People counts come from your class schedule: full during a class, empty otherwise and on holidays. A sensor reading or a count you type here replaces the estimate for 30 minutes.',
+    sensor: 'People counts come from room sensors. Connect one below, or type a count here.',
+    csv: 'People counts come from your uploaded readings. You can also type a count here.'}[d.setup.occupancy_mode];
+  return <section className="card" id="rooms-now"><div className="card-head"><h2>Rooms right now</h2><a className="small" href="#/setup">Change the occupancy source</a></div>
+    <p className="small muted">{note} Power counts as current for 30 minutes after its reading.</p>
+    <div className="scroll"><table className="rooms-now"><thead><tr><th>Room</th><th>Status</th><th>Power now</th><th>People now</th><th>Class now?</th><th>Set count now</th></tr></thead>
+      <tbody>{d.rooms_now.map(r => {
+        const e = entry[r.room] || {};
+        return <tr key={r.room}>
+          <td className="left"><b>{r.name}</b><br/><span className="small muted">{r.type} · seats {r.capacity}</span></td>
+          <td><span className={'status ' + (STATUS_TONE[r.status] || '')}>{r.status}</span></td>
+          <td>{r.kw == null ? <span className="muted">—</span> : <><b>{fmt(r.kw, 2)} kW</b><br/><span className="small muted">idle {fmt(r.idle_kw, 2)} · {c.time(r.kw_time)}</span></>}</td>
+          <td>{r.occupants == null ? <span className="muted">Awaiting data</span> : <><b>{r.occupants}</b><br/><span className="small muted">{r.occupancy_source}{r.basis ? ' · ' + r.basis : ''}</span></>}</td>
+          <td>{r.closed_day ? 'Closed: ' + r.closed_day : !r.has_schedule ? <span className="muted">No schedule</span> : r.class_now ? 'Yes' : 'No'}</td>
+          <td><form className="count-form" onSubmit={ev => { ev.preventDefault(); save(r.room); }}>
+            <input aria-label={'People in ' + r.name} type="number" min="0" step="1" placeholder="People" value={e.occupants || ''} onChange={ev => setEntry(x => ({...x, [r.room]: {...e, occupants: ev.target.value}}))}/>
+            <input aria-label={'Power in kW for ' + r.name + ' (optional)'} type="number" min="0" step="any" placeholder="kW (optional)" value={e.kw || ''} onChange={ev => setEntry(x => ({...x, [r.room]: {...e, kw: ev.target.value}}))}/>
+            <button disabled={busy === r.room}>{busy === r.room ? 'Saving…' : 'Set count now'}</button></form>
+            {message[r.room] && <span role="status" className="small"> {message[r.room]}</span>}</td></tr>;
+      })}</tbody></table></div></section>;
+}
+
+function Table({head, rows, empty, limit}) {
+  if (!rows.length) return <p className="small muted">{empty}</p>;
+  const shown = limit ? rows.slice(0, limit) : rows;
+  return <><div className="scroll tall"><table><thead><tr>{head.map(h => <th key={h}>{h}</th>)}</tr></thead>
+    <tbody>{shown.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v ?? '—'}</td>)}</tr>)}</tbody></table></div>
+    {limit && rows.length > limit && <p className="small muted">Showing the latest {limit} of {rows.length.toLocaleString()} rows.</p>}</>;
+}
+
+function CampusData({d}) {
+  const c = useClock(d.setup.timezone);
+  const name = id => (d.rooms_now.find(r => r.room === id) || {}).name || id;
+  const yes = v => String(v).toLowerCase() === 'true' ? 'Yes' : 'No';
+  const groups = {};
+  for (const s of d.tables.timetable || []) {
+    const k = [s.room, s.start, s.end, s.subject || 'Class'].join('|');
+    (groups[k] = groups[k] || {...s, days: []}).days.push(s.weekday.slice(0, 3));
+  }
+  const sections = [
+    ['Rooms', d.rooms_now.length, <Table head={['Room', 'Type', 'Seats', 'Idle power']} empty="No rooms yet."
+      rows={d.rooms_now.map(r => [r.name, r.type, r.capacity, fmt(r.idle_kw, 2) + ' kW'])}/>],
+    ['Equipment', (d.tables.equipment || []).length, <Table head={['Room', 'Item', 'Power', 'Can switch off', 'Always on']} empty="No equipment listed. Add it under Edit campus data so WattWise can suggest what to switch off."
+      rows={(d.tables.equipment || []).map(e => [name(e.room), e.equipment, fmt(Number(e.current_kw), 2) + ' kW', yes(e.shutdown_permitted), yes(e.essential)])}/>],
+    ['Class schedule', (d.tables.timetable || []).length, <Table head={['Room', 'Days', 'Hours', 'Class']} empty="No schedule yet. Without one, rooms are never flagged as out-of-hours."
+      rows={Object.values(groups).map(g => [name(g.room), g.days.join(' '), g.start + '–' + g.end, g.subject || 'Class'])}/>],
+    ['Holidays and calendar', (d.tables.calendar || []).length, <Table head={['Date', 'Event', 'Type']} empty="No holidays listed."
+      rows={(d.tables.calendar || []).slice().sort((a, b) => a.date.localeCompare(b.date)).map(e => [c.date(e.date), e.event, e.type])}/>],
+    ['Meter and people readings', (d.tables.readings || []).length, <Table limit={50} head={['Interval end', 'Room', 'Power', 'People', 'Source']} empty="No readings yet. Connect a room key, upload a readings CSV, or type a kW value with Set count now."
+      rows={(d.tables.readings || []).map(r => [c.stamp(r.interval_end), name(r.room), r.kw ? fmt(Number(r.kw), 2) + ' kW' : '—', r.occupants ?? '—', r.source])}/>],
+    ['Weather forecast', (d.tables.weather || []).length, <Table limit={24} head={['Time', 'Temperature']} empty="No forecast yet. Set your campus location to get one."
+      rows={(d.tables.weather || []).map(w => [c.stamp(w.forecast_time), fmt(Number(w.temperature_c), 1) + ' °C'])}/>],
+  ];
+  return <section className="card"><h2>Your campus data</h2><p className="small muted">Everything saved for this campus. Change it under <a href="#/setup">Edit campus data</a>.</p>
+    {sections.map(([title, count, body]) => <details key={title} className="data-section"><summary>{title} <span className="muted">({count.toLocaleString()})</span></summary>{body}</details>)}
+  </section>;
+}
+
+function Forecast({d}) {
+  const c = useClock(d.setup.timezone);
+  const total = d.forecast_rooms.reduce((a, r) => a + r.kwh, 0);
+  if (!d.forecast_series.length) return <section className="card"><h2>The forecast needs one week of readings</h2>
+    <p>Each forecast slot copies the same room’s reading from exactly one week earlier. You have {fmt(d.history.days, 1)} days of readings so far{d.history.first ? ' (from ' + c.date(d.history.first.slice(0, 10)) + ')' : ''}.</p>
+    <p className="small muted">Upload older readings as a CSV under <a href="#/setup">Edit campus data</a>, or keep your room keys sending readings. The forecast fills in automatically once a week of history exists.</p></section>;
+  return <>
+    <div className="stats">
+      <div className="stat"><span className="stat-label">Forecast energy, next 24 h</span><span className="stat-value">{fmt(total, 1)}<small> kWh</small></span><span className="stat-note">{inr(total * d.setup.tariff)} · {co2(total * d.setup.emissions)}</span></div>
+      <div className="stat"><span className="stat-label">Starts after</span><span className="stat-value">{c.time(d.history.last)}</span><span className="stat-note">your latest reading, {c.date(d.history.last.slice(0, 10))}</span></div>
+      <div className="stat"><span className="stat-label">Method</span><span className="stat-value small-value">Weekly baseline</span><span className="stat-note">same room, same time, one week earlier</span></div>
+    </div>
+    <section className="card"><h2>Campus demand forecast</h2>
+      <LineChart points={d.forecast_series} unit="kW" label="Forecast campus demand for the next 24 hours"
+        series={[{key: 'baseline', label: 'Forecast (weekly baseline, all rooms)', color: '#257de0'}]}/>
+      <p className="small muted">Hover the chart to see each 15-minute slot. Gaps mean no reading existed a week earlier for that slot.</p></section>
+    <section className="card"><h2>By room</h2>
+      <Table head={['Room', 'Slots covered', 'Forecast energy', 'Cost', 'Peak']} empty=""
+        rows={d.forecast_rooms.map(r => [r.name, r.slots + ' of 96', fmt(r.kwh, 2) + ' kWh', inr(r.cost_inr), r.peak_kw == null ? '—' : fmt(r.peak_kw, 2) + ' kW at ' + c.time(r.peak_time)])}/></section>
+  </>;
+}
+
+function Optimize({d}) {
+  const c = useClock(d.setup.timezone);
+  const week = d.waste_week.filter(w => w.kwh > 0);
+  const weekTotal = week.reduce((a, w) => a + w.kwh, 0);
+  return <>
+    {d.flags.length ? d.flags.map(f => <section key={f.room} className="card flag-card">
+      <div className="card-head"><h2>{f.name} is empty but using power</h2><span className="status warn">Act now</span></div>
+      <p className="lede-sm"><b>{fmt(f.excess_kw + f.idle_kw, 2)} kW</b> at {c.time(f.interval_end)}, against an idle level of {fmt(f.idle_kw, 2)} kW. That extra {fmt(f.excess_kw, 2)} kW costs about <b>{inr(f.hourly_inr)} every hour</b>.</p>
+      {f.switch_off.length ? <p>Suggested: switch off {f.switch_off.map(s => s.equipment + ' (' + fmt(s.kw, 2) + ' kW)').join(', ')}. Always-on equipment stays on.</p> :
+        <p className="small muted">List this room’s equipment under Edit campus data to get a switch-off suggestion.</p>}
+      <p className="small muted">Why: no class is scheduled now{d.rooms_now.find(r => r.room === f.room)?.has_schedule ? '' : ' (this room has no schedule)'}, the room is empty ({f.occupancy_source}), and power is more than 0.15 kW above idle. Last 15 minutes alone: {fmt(f.potential_kwh, 2)} kWh, {inr(f.potential_inr)}, {co2(f.potential_co2_kg)}.</p>
+    </section>) : <section className="card"><h2>Nothing to switch off right now</h2>
+      <p>A room shows up here when it is outside its class schedule (or on a holiday), nobody is in it, and its latest power reading, from the last 30 minutes, is more than 0.15 kW above its idle level.</p>
+      <ul className="small">{d.rooms_now.map(r => <li key={r.room}><b>{r.name}</b>: {r.status.toLowerCase()}{r.kw == null ? ' (send a power reading to check this room)' : ''}{!r.has_schedule ? ', no schedule' : r.class_now ? ', class in progress' : ''}</li>)}</ul></section>}
+    <section className="card"><div className="card-head"><h2>Waste in the last 7 days</h2><span className="muted small">{fmt(weekTotal, 1)} kWh · {inr(weekTotal * d.setup.tariff)} · {co2(weekTotal * d.setup.emissions)}</span></div>
+      <p className="small muted">Every recorded 15-minute interval when a room was empty, outside its schedule or on a holiday, and above its idle power.</p>
+      {week.length ? <>
+        <BarChart unit="kWh" height={200} label="Wasted energy per room in the last 7 days" rows={week.map(w => ({label: w.name, values: {kwh: w.kwh}}))}
+          series={[{key: 'kwh', label: 'Wasted energy', color: '#ec4647'}]}/>
+        <Table head={['Room', 'Wasted energy', 'Time wasting', 'Cost', 'CO₂', 'Last seen']} empty=""
+          rows={week.map(w => [w.name, fmt(w.kwh, 2) + ' kWh', fmt(w.hours, 2) + ' h', inr(w.inr), co2(w.co2_kg), c.stamp(w.last)])}/></> :
+        <p>No waste found in the last 7 days{d.history.days ? '' : '. Readings are needed first'}.</p>}
+    </section>
+  </>;
+}
+
+const SECTIONS = [['edit', 'Edit campus data'], ['keys', 'Device keys'], ['readings', 'Readings you added'], ['account', 'Delete account']];
+
+function CampusDataPage({d, refresh, admin, signOut}) {
+  const c = useClock(d.setup.timezone);
+  const [until, setUntil] = useState(undefined), [section, setSection] = useState('edit');
+  const [note, setNote] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(''), [newKey, setNewKey] = useState(null), [email, setEmail] = useState('');
+  const check = () => request('/account/confirm').then(r => setUntil(r.until)).catch(e => setError(e.message));
+  useEffect(() => { check(); window.addEventListener('wattwise:confirmed', check); return () => window.removeEventListener('wattwise:confirmed', check); }, []);
+  const unlocked = until && Date.parse(until) > Date.now();
+  async function act(label, fn, done) {
+    setBusy(label); setError(''); setNote('');
+    try { const r = await fn(); await refresh(); await check(); setNote(done(r)); }
+    catch (e) { setError(e.message); } finally { setBusy(''); }
+  }
+  const name = id => (d.rooms_now.find(r => r.room === id) || {}).name || id;
+  const count = src => (d.tables.readings || []).filter(r => r.source === src).length;
+  if (until === undefined) return <p className="loading">Loading…</p>;
+  if (!unlocked) return <main className="page account-page"><a href="#/dashboard">← Dashboard</a><h1>Campus data</h1>
+    <section className="card locked"><h2>Enter your password to continue</h2>
+      <p>Viewing, changing or deleting campus data needs your account password. After you enter it, this page stays open for 10 minutes.</p>
+      <button className="primary" onClick={() => askPassword().then(check).catch(() => {})}>Enter password</button>
+      {error && <p role="alert" className="message bad">{error}</p>}</section></main>;
+  return <main className="page account-page"><a href="#/dashboard">← Dashboard</a>
+    <div className="page-head"><h1>Campus data</h1><p className="small muted">Unlocked until {c.time(until)}. After that you’ll be asked for your password again.</p></div>
+    <nav className="tabs" aria-label="Campus data sections">{SECTIONS.map(([k, label]) =>
+      <a key={k} href="#/setup" aria-current={section === k ? 'page' : undefined} onClick={e => { e.preventDefault(); setSection(k); setNote(''); setError(''); setNewKey(null); }}>{label}</a>)}</nav>
+    {note && <p role="status" className="message good">{note}</p>}
+    {error && <p role="alert" className="message bad">{error}</p>}
+    {section === 'edit' && <CampusForm embedded initial={d.setup} revision={d.revision} onComplete={async () => { await refresh(); await check(); setNote('Campus data saved.'); window.scrollTo(0, 0); }}/>}
+    {section === 'keys' && <section className="card"><h2>Device keys</h2>
+      <p className="small muted">Each room has its own key. A meter or people counter sends readings with it. Keys are shown once, when made. Making a new key stops the old one working.</p>
+      {newKey && <p className="message good">New key for {name(newKey.room)}: <code className="key">{newKey.key}</code> Copy it now.</p>}
+      <div className="scroll"><table><thead><tr><th>Room</th><th>Key</th><th>Actions</th></tr></thead><tbody>{d.rooms_now.map(r => {
+        const has = d.devices.includes(r.room);
+        return <tr key={r.room}><td className="left"><b>{r.name}</b><br/><span className="small muted">{r.room}</span></td>
+          <td><span className={'status ' + (has ? 'good' : '')}>{has ? 'Active' : 'None'}</span></td>
+          <td><button disabled={!!busy} onClick={() => (!has || window.confirm('Replace the key for ' + r.name + '? Devices using the old key stop working.')) &&
+            act('key', () => request('/account/devices/key?room=' + encodeURIComponent(r.room), {}), k => { setNewKey({room: r.room, key: k.key}); return 'Key made for ' + r.name + '.'; })}>{has ? 'Replace key' : 'Make key'}</button>{' '}
+            {has && <button className="danger" disabled={!!busy} onClick={() => window.confirm('Delete the key for ' + r.name + '? Its device stops sending readings.') &&
+              act('revoke', () => request('/account/devices/revoke?room=' + encodeURIComponent(r.room), {}), () => 'Key for ' + r.name + ' deleted.')}>Delete key</button>}</td></tr>;
+      })}</tbody></table></div>
+      <p className="small">Devices send JSON to <code>POST {location.origin}/api/campus/readings</code> with the header <code>X-Device-Key</code>.</p></section>}
+    {section === 'readings' && <section className="card"><h2>Readings you added</h2>
+      <p className="small muted">Readings from your uploaded CSV are edited under Edit campus data. Here you can clear readings sent by devices or typed with Set count now.</p>
+      <div className="scroll"><table><thead><tr><th>Source</th><th>Rows</th><th>Action</th></tr></thead><tbody>
+        <tr><td className="left">Uploaded CSV</td><td>{count('CSV').toLocaleString()}</td><td><a href="#/setup" onClick={e => { e.preventDefault(); setSection('edit'); }}>Edit in campus data</a></td></tr>
+        {[['device', 'Device', 'Sent by devices'], ['manual', 'Manual', 'Typed with Set count now']].map(([key, src, label]) => <tr key={key}><td className="left">{label}</td><td>{count(src).toLocaleString()}</td>
+          <td><button className="danger" disabled={!!busy || !count(src)} onClick={() => window.confirm('Delete all ' + label.toLowerCase() + ' readings? This cannot be undone.') &&
+            act(key, () => request('/account/readings/delete', {source: key}), r => r.deleted + ' readings deleted.')}>Delete all</button></td></tr>)}
+      </tbody></table></div></section>}
+    {section === 'account' && <section className="card danger-zone"><h2>Delete this account</h2>
+      <p>This deletes the campus, its rooms, schedule, holidays, equipment, readings and device keys. It cannot be undone.</p>
+      <label><span>Type your email, <b>{admin.campus_id.toLowerCase()}</b>, to confirm</span><input value={email} onChange={e => setEmail(e.target.value)} autoComplete="off"/></label>
+      <button className="danger" disabled={!!busy || email.trim().toUpperCase() !== admin.campus_id} onClick={async () => {
+        setBusy('delete'); setError('');
+        try { await request('/account/delete', {email}); signOut(); } catch (e) { setError(e.message); setBusy(''); }
+      }}>Delete account permanently</button></section>}
+  </main>;
+}

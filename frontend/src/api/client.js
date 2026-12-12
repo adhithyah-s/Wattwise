@@ -3,7 +3,12 @@ export function setCsrf(token) { csrf = token || ''; }
 
 export class AuthError extends Error {}
 
-export async function request(path, body) {
+// Changes to campus data need the password. A 428 answer opens the password prompt, then the request is sent again once.
+export function askPassword() {
+  return new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('wattwise:confirm', {detail: {resolve, reject}})));
+}
+
+export async function request(path, body, retried = false) {
   const options = {credentials: 'same-origin', headers: {}};
   if (body !== undefined) {
     options.method = 'POST';
@@ -15,6 +20,10 @@ export async function request(path, body) {
     const problem = await response.json().catch(() => ({}));
     window.dispatchEvent(new CustomEvent('wattwise:signed-out', {detail: problem.detail}));
     throw new AuthError(problem.detail || 'Sign in required.');
+  }
+  if (response.status === 428 && !retried) {
+    await askPassword();
+    return request(path, body, true);
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));

@@ -3,7 +3,8 @@ import {createRoot} from 'react-dom/client';
 import {request, setCsrf, AuthError, go} from './api/client';
 import Welcome from './pages/Welcome';
 import Login from './pages/Login';
-import {CampusForm, AnalystWorkspace} from './pages/Accounts';
+import {AnalystWorkspace} from './pages/Workspace';
+import SetupWizard from './pages/SetupWizard';
 import Dashboard from './pages/Dashboard';
 import Forecasting from './pages/Forecasting';
 import Optimization from './pages/Optimization';
@@ -148,7 +149,7 @@ function App() {
 
   if (admin === undefined) return <p className="loading">Checking session…</p>;
   if (path === '/' && !admin) return <Welcome/>;
-  if (path === '/register' && !admin) return <CampusForm onComplete={a => { setAdmin(a); setExpired(''); go('/dashboard'); }}/>;
+  if (path === '/register' && !admin) return <SetupWizard onComplete={a => { setAdmin(a); setExpired(''); go('/dashboard'); }}/>;
   if (admin?.role === 'Campus Energy Analyst') return <AnalystWorkspace admin={admin} path={path} signOut={signOut}/>;
   if (!admin) return <Login expired={expired} onSignedIn={a => { setCsrf(a.csrf); setExpired(''); setAdmin(a); go('/dashboard'); }}/>;
   const sim = {clock, busy, act, notice, error};
