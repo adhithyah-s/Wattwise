@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
@@ -12,6 +13,9 @@ from pydantic import BaseModel, Field
 
 from . import actions, auth, college, config, forecasting, ingestion, planner
 from .agent import explain
+from .live import weather, weather_worker
+from .accounts import router as accounts_router
+from fastapi import Depends
 from .auth import Admin
 from .detection import scan
 from .simulator import ROOMS, STEP, at_minute, new_run, sample, scheduled, sessions, state, forecast_temperature
@@ -40,11 +44,18 @@ async def lifespan(app):
         stale = run and db.execute("SELECT COUNT(DISTINCT room) FROM readings WHERE run=?", (run["id"],)).fetchone()[0] != len(ROOMS)
         if not run or stale:
             reset(db)
-    yield
+    worker = asyncio.create_task(weather_worker())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
 
 
 app = FastAPI(title="WattWise", version="2.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
+
+app.include_router(accounts_router)
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -52,7 +63,7 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(self), interest-cohort=()",
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
@@ -101,7 +112,7 @@ def sign_out(request: Request, response: Response):
 
 
 @app.get("/api/auth/session")
-def session(admin=Admin):
+def session(admin=Depends(auth.require_account)):
     return {k: v for k, v in admin.items() if k != "token"}
 
 
@@ -316,6 +327,12 @@ def estimates(db, run):
 
 
 # ---------------------------------------------------------------- dashboard
+
+@app.get("/api/overview/weather")
+def overview_weather(admin=Admin):
+    payload, failed = weather("13.13390,77.56800")
+    return {"location": "BMS Institute of Technology and Management · Yelahanka, Bengaluru", "current": payload.get("current"), "failed": failed}
+
 
 @app.get("/api/overview")
 def overview(admin=Admin):

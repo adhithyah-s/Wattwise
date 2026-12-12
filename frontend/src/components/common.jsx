@@ -25,7 +25,7 @@ export function Tabs({items, current}) {
 }
 
 export function Status({value}) {
-  const tone = {'Review needed': 'warn', 'Check meter': 'bad', 'Waste suspected': 'warn', 'Protected': 'info',
+  const tone = {'Review needed': 'warn', 'Check meter': 'bad', 'Waste suspected': 'warn status-centered', 'Protected': 'info',
     'After-hours occupancy': 'info', blocked: 'bad', executed: 'good', rejected: '', expired: ''}[value] ?? '';
   return <span className={'status ' + tone}>{value}</span>;
 }

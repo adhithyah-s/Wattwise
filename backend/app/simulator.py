@@ -19,7 +19,7 @@ from .storage import ROOT
 ROOMS = {r["id"]: r for r in json.loads((ROOT / "scenarios/floor.json").read_text(encoding="utf-8-sig"))}
 STEP = timedelta(minutes=15)
 IST = timezone(timedelta(hours=5, minutes=30))
-START = datetime(2026, 12, 10, 16, tzinfo=IST)
+START = datetime(2026, 12, 10, 12, tzinfo=IST)
 MIDNIGHT = START.replace(hour=0)
 HISTORY_START = MIDNIGHT - timedelta(weeks=7)
 

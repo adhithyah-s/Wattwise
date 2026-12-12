@@ -1,7 +1,8 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {fmt, kw, kwh, stamp, time, date, roomColor, ROOM_COLORS, inr, co2, impact} from '../api/client';
 import {useData, Loader, Tabs, Status, Card, Stat, Tag} from '../components/common';
 import {LineChart, BarChart, Doughnut} from '../components/charts';
+import {condition} from './OutdoorWeather';
 import Timetable from './Timetable';
 import Calendar from './Calendar';
 import Room from './Room';
@@ -41,18 +42,36 @@ function FlagCard({flag}) {
   </article>;
 }
 
+function CampusWeather() {
+  const [revision, setRevision] = useState(0);
+  const state = useData('/overview/weather', revision);
+  useEffect(() => {
+    const timer = setInterval(() => setRevision(n => n + 1), 15 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const current = state.data?.current;
+  const failed = state.error || state.data?.failed;
+  let note = failed ? 'Weather temporarily unavailable' : 'Fetching weather…';
+  if (current) {
+    note = <>{condition(current.weather_code)} · {time(current.as_of)} IST<br/>
+      {failed && 'Last available · '}<a href="https://open-meteo.com/" rel="noreferrer" target="_blank">Open-Meteo</a></>;
+  }
+  return <Stat label="Current campus weather" value={current ? current.temperature_c : '—'} unit={current ? '°C' : ''} note={note}/>;
+}
+
 function Main({d}) {
   const nowIndex = d.series.findIndex(p => p.time === d.clock);
   const share = d.room_energy.map((r, i) => ({label: r.name, value: r.today_kwh || 0, color: ROOM_COLORS[i]}));
   const categories = Object.keys(d.equipment_kw);
   const catColors = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'];
   return <>
-    <div className="stats">
+    <div className="stats overview-stats">
       <Stat label="Current campus demand" value={fmt(d.demand_kw)} unit="kW" note={'Interval ending ' + time(d.clock) + ' IST'} tag={<Tag/>}/>
       <Stat label="Energy today" value={fmt(d.energy_today_kwh)} unit="kWh" note={impact(d.energy_today)} tag={<Tag/>}/>
       <Stat label="Approved savings (est.)" value={fmt(d.estimated_kwh)} unit="kWh" note={impact(d.estimated) + (d.pending_estimate_kwh ? ` · ${fmt(d.pending_estimate_kwh)} kWh pending` : '')}/>
       <Stat label="Measured savings" value={fmt(d.saved_kwh)} unit="kWh" note={impact(d.saved)} tag={<Tag/>}/>
       <Stat label="Waste flags" value={d.flags.length} note={d.flags.filter(f => f.actionable).length + ' actionable'}/>
+      <CampusWeather/>
     </div>
     <Card title="Campus demand: actual vs forecast" aside={<span className="muted">kW, 15-minute intervals · past 24 h and next 24 h</span>}>
       <LineChart points={d.series} unit="kW" nowIndex={nowIndex} label="Campus demand in kilowatts, actual against day-ahead forecast and weekly baseline"

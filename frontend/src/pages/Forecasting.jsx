@@ -1,19 +1,19 @@
-import React, {useState} from 'react';
+import React from 'react';
 import {fmt, kw, kwh, stamp, time, date, inr, co2, pct} from '../api/client';
 import {useData, Loader, Card, Stat, Tag, Tabs} from '../components/common';
 import {LineChart, BarChart} from '../components/charts';
 
-export default function Forecasting({revision}) {
-  const [room, setRoom] = useState('lab-a');
+export default function Forecasting({revision, path}) {
+  const room = path[1] || 'all';
   const state = useData('/forecasting?room=' + room, revision);
   return <>
     <div className="page-head"><div><p className="eyebrow">Forecasting</p><h1>Next-day demand forecast</h1></div>
       <Tabs items={[['/forecasting', 'Forecast and waste prediction']]} current="/forecasting"/></div>
-    <Loader state={state}>{d => <Body d={d} room={room} setRoom={setRoom}/>}</Loader>
+    <Loader state={state}>{d => <Body d={d} room={d.room}/>}</Loader>
   </>;
 }
 
-function Body({d, room, setRoom}) {
+function Body({d, room}) {
   const nowIndex = d.series.findIndex(p => p.time === d.issued);
   const ev = d.evaluation;
   const selected = d.rooms.find(r => r.id === room);
@@ -26,7 +26,7 @@ function Body({d, room, setRoom}) {
       <Stat label="Training period" value={dm(ev.train_from) + ' – ' + dm(ev.train_through)} note={ev.train_from.slice(0, 4) + ' · simulated readings'}/>
       <Stat label="Held-out evaluation" value={dm(ev.test_from) + ' – ' + dm(ev.test_through)} note="Final week, never used in training"/>
     </div>
-    <Card title="Actual vs forecast vs weekly baseline" aside={<div className="filters"><label>Room<select value={room} onChange={e => setRoom(e.target.value)}>
+    <Card title="Actual vs forecast vs weekly baseline" aside={<div className="filters"><label>Room<select value={room} onChange={e => { location.hash = e.target.value === 'all' ? '/forecasting' : '/forecasting/' + e.target.value; }}>
       <option value="all">Campus total (all rooms)</option>{d.rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>}>
       <LineChart points={d.series} unit="kW" nowIndex={nowIndex} label="Demand in kilowatts: actual, forecast and same-room same-time weekly baseline"
         band={room !== 'all' ? {label: '80% prediction interval', color: '#257de0'} : null}

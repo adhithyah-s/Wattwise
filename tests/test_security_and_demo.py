@@ -134,7 +134,7 @@ class Demonstrations(Base):
         self.assertGreater(data["per_room"]["lab-a"][0]["time"], data["issued"])
 
     def test_savings_demo(self):
-        self.advance(2)
+        self.advance(18)
         opt = self.api.get("/api/optimization").json()
         rec = opt["pending"][0]
         self.assertEqual({p["action"]: p["kwh"] for p in rec["plans"]},
@@ -157,7 +157,7 @@ class Demonstrations(Base):
     def test_returning_occupant_blocks(self):
         self.api.post("/api/simulation/reset", json=self.clock).raise_for_status()
         self.clock = {k: self.api.get("/api/overview").json()[k] for k in ("run", "clock")}
-        self.advance(2)
+        self.advance(18)
         rec = self.api.get("/api/optimization").json()["pending"][0]
         self.api.post("/api/simulation/occupancy", json={**self.clock, "room": "lab-a", "occupants": 1}).raise_for_status()
         event = self.api.post(f"/api/recommendations/{rec['id']}/decision", json={"decision": "approve"}).json()

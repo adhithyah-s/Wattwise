@@ -29,6 +29,9 @@ class Walkthrough(unittest.TestCase):
         self.clock = response.json()
 
     def pending(self):
+        self.assertEqual(self.clock["clock"], "2026-12-10T12:00:00+05:30")
+        for _ in range(16):
+            self.advance()
         self.advance()
         self.assertIsNone(self.api.get("/api/rooms/lab-a").json()["recommendation"])
         self.advance()

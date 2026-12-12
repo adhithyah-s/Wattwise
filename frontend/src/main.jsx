@@ -1,8 +1,9 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {request, setCsrf, stamp, AuthError, go} from './api/client';
+import {request, setCsrf, AuthError, go} from './api/client';
 import Welcome from './pages/Welcome';
 import Login from './pages/Login';
+import {CampusForm, AnalystWorkspace} from './pages/Accounts';
 import Dashboard from './pages/Dashboard';
 import Forecasting from './pages/Forecasting';
 import Optimization from './pages/Optimization';
@@ -76,15 +77,20 @@ function Shell({admin, signOut, path, children, sim}) {
   </div>;
 }
 
+const clockFormat = {
+  timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long',
+  year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+};
+const simulationFormat = new Intl.DateTimeFormat('en-GB', clockFormat);
 function SimulationBar({sim}) {
   const {clock, busy, act, notice, error} = sim;
   return <div className="simbar" role="region" aria-label="Simulation controls">
     <span className="pill sim">Simulated data</span>
-    <span>Simulation clock <b>{clock ? stamp(clock.clock) : 'loading…'}</b> <small>Asia/Kolkata</small></span>
+    <span>Simulation clock <b>{clock ? simulationFormat.format(new Date(clock.clock)) + ' IST' : 'loading…'}</b> · Bangalore</span>
     <span className="spacer"/>
     {notice && <span role="status" className="notice">{notice}</span>}
     {error && <span role="alert" className="notice bad">{error}</span>}
-    <button disabled={!clock || busy} onClick={() => act('/simulation/reset', clock, 'Simulation reset to 16:00 IST, Thu 10 Dec 2026.')}>Reset</button>
+    <button disabled={!clock || busy} onClick={() => act('/simulation/reset', clock, 'Simulation reset.')}>Reset</button>
     <button disabled={!clock || busy} onClick={() => act('/simulation/occupancy', {...clock, room: 'lab-a', occupants: 1}, 'Returning occupant simulated in Computer Lab A.')}>Returning occupant (Lab A)</button>
     <button className="primary" disabled={!clock || busy} onClick={() => act('/simulation/advance', clock)}>Advance 15 min</button>
   </div>;
@@ -108,15 +114,15 @@ function App() {
     return () => window.removeEventListener('wattwise:signed-out', out);
   }, []);
 
-  const isPublic = path === '/' || path === '/login';
+  const isPublic = path === '/' || path === '/login' || path === '/register';
   useEffect(() => {
-    if (admin === null && !isPublic) go('/login');
+    if (admin === null && !isPublic && window.location.hash !== '#/') go('/login');
     if (admin && isPublic) go('/dashboard');
   }, [admin, isPublic]);
 
   const refresh = useCallback(() => setRevision(n => n + 1), []);
   useEffect(() => {
-    if (!admin) return;
+    if (!admin || admin.role === "Campus Energy Analyst") return;
     request('/overview').then(o => setClock({run: o.run, clock: o.clock})).catch(e => { if (!(e instanceof AuthError)) setError(e.message); });
   }, [admin, revision]);
 
@@ -142,6 +148,8 @@ function App() {
 
   if (admin === undefined) return <p className="loading">Checking session…</p>;
   if (path === '/' && !admin) return <Welcome/>;
+  if (path === '/register' && !admin) return <CampusForm onComplete={a => { setAdmin(a); setExpired(''); go('/dashboard'); }}/>;
+  if (admin?.role === 'Campus Energy Analyst') return <AnalystWorkspace admin={admin} path={path} signOut={signOut}/>;
   if (!admin) return <Login expired={expired} onSignedIn={a => { setCsrf(a.csrf); setExpired(''); setAdmin(a); go('/dashboard'); }}/>;
   const sim = {clock, busy, act, notice, error};
   const parts = path.split('/').filter(Boolean);

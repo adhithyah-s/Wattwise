@@ -69,18 +69,39 @@ def secure_cookie(request: Request):
             or os.getenv("WATTWISE_SECURE_COOKIE") == "1" or os.getenv("WATTWISE_HOSTED") == "1")
 
 
+ANALYST_ROLE = "Campus Energy Analyst"
+ACCOUNT_TABLE = """CREATE TABLE IF NOT EXISTS analyst_accounts (
+    campus_id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL,
+    campus TEXT NOT NULL, setup TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
+)"""
+
+
+def find_account(db, campus_id):
+    configured = admins().get(campus_id)
+    if configured:
+        return configured
+    db.execute(ACCOUNT_TABLE)
+    row = db.execute("SELECT campus_id,name,password_hash FROM analyst_accounts WHERE campus_id=?", (campus_id,)).fetchone()
+    return {**dict(row), "role": ANALYST_ROLE} if row else None
+
+
 def login(campus_id, password, response: Response, client="local", request: Request = None):
     campus_id = (campus_id or "").strip().upper()[:64]
     with transaction(True) as db:
         if _throttled(db, campus_id, client):
             raise HTTPException(429, "Too many failed attempts. Wait 15 minutes and try again.")
-    account = admins().get(campus_id)
+        account = find_account(db, campus_id)
     # Always run one hash check so unknown IDs take as long as known ones.
     stored = account["password_hash"] if account else hash_password("unused", "00" * 16)
-    if not verify_password(password or "", stored) or not account or account.get("role") != ADMIN_ROLE:
+    if not verify_password(password or "", stored) or not account or account.get("role") not in (ADMIN_ROLE, ANALYST_ROLE):
         with transaction(True) as db:
             db.execute("INSERT INTO login_attempts VALUES (?,?,?)", (campus_id, client, time.time()))
-        raise HTTPException(401, "Campus ID or password is incorrect, or the account is not an administrator.")
+        raise HTTPException(401, "Account ID or password is incorrect.")
+    return issue_session(account, response, request)
+
+
+def issue_session(account, response, request):
+    campus_id = account["campus_id"]
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
     issued = now()
     with transaction(True) as db:
@@ -115,7 +136,7 @@ def _session(request: Request):
             if row:
                 db.execute("DELETE FROM sessions WHERE token=?", (digest,))
             raise HTTPException(401, "Your session expired. Sign in again.")
-        account = admins().get(row["campus_id"])
+        account = find_account(db, row["campus_id"])
         if not account:
             db.execute("DELETE FROM sessions WHERE token=?", (digest,))
             raise HTTPException(401, "This account is no longer active.")
@@ -124,10 +145,8 @@ def _session(request: Request):
             "token": digest}
 
 
-def require_admin(request: Request):
+def require_account(request: Request):
     session = _session(request)
-    if session["role"] != ADMIN_ROLE:
-        raise HTTPException(403, "Administrator role required.")
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         sent = request.headers.get("X-CSRF-Token", "")
         if not hmac.compare_digest(sent, session["csrf"]):
@@ -142,6 +161,13 @@ def logout(request: Request, response: Response):
             db.execute("DELETE FROM sessions WHERE token=?", (hashlib.sha256(token.encode()).hexdigest(),))
     response.delete_cookie(COOKIE, path="/")
     return {"signed_out": True}
+
+
+def require_admin(request: Request):
+    session = require_account(request)
+    if session["role"] != ADMIN_ROLE:
+        raise HTTPException(403, "Administrator role required.")
+    return session
 
 
 Admin = Depends(require_admin)

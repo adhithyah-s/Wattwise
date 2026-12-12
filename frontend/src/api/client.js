@@ -18,7 +18,7 @@ export async function request(path, body) {
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
-    throw new Error(typeof problem.detail === 'string' ? problem.detail : 'Request failed (' + response.status + ').');
+    throw new Error(Array.isArray(problem.detail) ? problem.detail.map(v => v.loc.slice(1).join('.') + ': ' + v.msg).join(' · ') : problem.detail || 'Request failed (' + response.status + ').');
   }
   return response.json();
 }

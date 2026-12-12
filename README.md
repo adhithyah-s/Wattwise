@@ -50,13 +50,13 @@ How the login works:
 ## Judge walkthrough
 
 1. **Welcome**: shows only "Login with Campus ID". **Admin Login**: sign in with the demo account.
-2. **Dashboard**: click **Reset** in the simulation bar. The clock reads 16:00 IST, Thu 10 Dec 2026. Look at demand (kW), energy today (kWh), the actual vs forecast line, room energy bars, the energy-share doughnut, the equipment stacked bars, room status, upcoming verified classes and calendar events.
+2. **Dashboard**: click **Reset** in the simulation bar. The clock reads 12:00 IST, Thu 10 Dec 2026. Look at demand (kW), energy today (kWh), the actual vs forecast line, room energy bars, the energy-share doughnut, the equipment stacked bars, room status, upcoming verified classes and calendar events.
 3. **Timetable and calendar evidence**: Dashboard → *Class timetable* (filter by department, semester, section, room, weekday or date; each row links to its PDF page) and *Academic calendar* (month and year views).
 4. **Forecasting**: issue time, model version, training and evaluation weeks, MAE vs baseline, input contributions, calendar assumptions for the target day, and predicted waste per room.
-5. **Lab A waste flag**: click **Advance 15 min** twice to reach 16:30. The Dashboard shows the actionable flag with its evidence. Room detail shows 2.4 kW against 0.4 kW idle, with 0 occupants.
+5. **Lab A waste flag**: click **Advance 15 min** 18 times from noon to reach 16:30. The Dashboard shows the actionable flag with its evidence. Room detail shows 2.4 kW against 0.4 kW idle, with 0 occupants.
 6. **Optimization**: the plans are keep running 4.8 kWh, defer 1.3 kWh, and shut down now 0.8 kWh, so the estimated saving is 4.0 kWh. The page also shows the backend check preview and the infeasible cases for Classroom B (occupied) and Server Room C (essential).
 7. **Approve**. Estimated savings becomes 4.0 kWh and accumulated savings is 0 kWh. Advance once and accumulated savings is 0.5 kWh at 16:45. Advance seven more times and it reaches 4.0 kWh at 18:30. *Optimization → Action history* traces each interval to the action ID.
-8. **Reset**, advance twice, then click **Returning occupant (Lab A)**. The pending shutdown is blocked and Action history records the reason.
+8. **Reset**, advance to 16:30, then click **Returning occupant (Lab A)**. The pending shutdown is blocked and Action history records the reason.
 
 ## What v2.1 adds (after the jury review)
 

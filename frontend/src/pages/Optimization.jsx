@@ -25,7 +25,7 @@ function Plans({d, act, busy}) {
   return <>
     {d.pending.length ? d.pending.map(rec => <Recommendation key={rec.id} rec={rec} act={act} busy={busy}/>) :
       <Card title="No action awaiting approval">
-        <p>A recommendation appears after the detector sees two consecutive complete intervals with zero occupancy and load above the idle threshold after scheduled use. From a reset at 16:00 IST, advance the simulation twice to reach Computer Lab A's actionable case at 16:30.</p>
+        <p>A recommendation appears after the detector sees two consecutive complete intervals with zero occupancy and load above the idle threshold after scheduled use. Advance the simulation to 16:30 IST to see Computer Lab A's actionable case.</p>
         {d.history[0] && <p>Latest decision: <b>{d.history[0].room_name}</b> · <Status value={d.history[0].outcome}/> · {d.history[0].reason} <a href="#/optimization/history">Open action history →</a></p>}
       </Card>}
     <Card title="Rooms the planner will not switch off" aside={<span className="muted">Checked against every room right now</span>}>
@@ -33,7 +33,7 @@ function Plans({d, act, busy}) {
         {d.cases.filter(c => !c.actionable).map(c => {
           const why = [...new Set(c.plans.flatMap(p => p.constraints))];
           return <tr key={c.room}><td><a href={'#/dashboard/room/' + c.room}>{c.name}</a></td><td>{c.occupants}</td><td>{c.protected.join(', ') || 'None'}</td>
-            <td><span className="status good">Keep running</span></td><td>{why.join('; ') || 'Nothing to save right now'}</td></tr>;
+            <td><span className="status good status-centered">Keep running</span></td><td>{why.join('; ') || 'Nothing to save right now'}</td></tr>;
         })}
       </tbody></table></div>
       <p className="muted small">For each room the planner compared keep running, defer 15 min and shut down now. Only "keep running" was feasible. Occupied rooms keep their services, and essential equipment (servers, cooling, networking, room services) is never switched.</p>
