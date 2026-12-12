@@ -95,7 +95,7 @@ function History({d}) {
     {e.outcome === 'executed' && <>
       <div className="stats compact">
         <Stat label="Estimated (up front)" value={fmt(e.estimated_kwh)} unit="kWh" note={impact(e.estimated)}/>
-        <Stat label="Measured so far" value={fmt(e.saved_kwh)} unit="kWh" tag={<Tag/>} note={impact(e.saved) + ' · ' + e.intervals.length + ' of 8 intervals'}/>
+        <Stat label="Measured so far" value={fmt(e.saved_kwh)} unit="kWh" tag={<Tag/>} note={impact(e.saved) + ' · ' + e.intervals.length + ' of ' + e.expected_intervals + ' intervals'}/>
       </div>
       {e.intervals.length ? <>
         <BarChart unit="kWh" height={200} label="Reference and post-action energy per measured interval"

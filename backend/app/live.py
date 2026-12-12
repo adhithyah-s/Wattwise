@@ -167,13 +167,21 @@ def fetch_weather(params):
 
 def weather(key):
     # Claim the refresh inside a short transaction. Provider I/O never holds a DB lock.
-    with transaction(True) as db:
-        initialize(db)
-        prev=db.execute("SELECT * FROM campus_weather WHERE location=?",(key,)).fetchone()
-        if prev and datetime.fromisoformat(prev["checked"]) > now()-timedelta(minutes=2 if prev["failed"] else 15):
-            return json.loads(prev["payload"]),bool(prev["failed"])
-        payload=json.loads(prev["payload"]) if prev else {}
-        db.execute("INSERT OR REPLACE INTO campus_weather VALUES(?,?,?,?)",(key,now().isoformat(),json.dumps(payload),1))
+    # On the hosted build a parallel request may win the write (409); the cache is best effort, so carry on.
+    try:
+        with transaction(True) as db:
+            initialize(db)
+            prev=db.execute("SELECT * FROM campus_weather WHERE location=?",(key,)).fetchone()
+            if prev and datetime.fromisoformat(prev["checked"]) > now()-timedelta(minutes=2 if prev["failed"] else 15):
+                return json.loads(prev["payload"]),bool(prev["failed"])
+            payload=json.loads(prev["payload"]) if prev else {}
+            db.execute("INSERT OR REPLACE INTO campus_weather VALUES(?,?,?,?)",(key,now().isoformat(),json.dumps(payload),1))
+    except HTTPException as e:
+        if e.status_code != 409: raise
+        with transaction() as db:
+            initialize(db)
+            prev=db.execute("SELECT * FROM campus_weather WHERE location=?",(key,)).fetchone()
+        return (json.loads(prev["payload"]),bool(prev["failed"])) if prev else ({},True)
     lat,lon=key.split(",")
     try:
         response=fetch_weather({"latitude":lat,"longitude":lon,
@@ -188,8 +196,11 @@ def weather(key):
                  zip(result["hourly"]["time"],result["hourly"]["temperature_2m"]) if t>c["time"] and v is not None][:24]}
     except (httpx.HTTPError,ValueError,TypeError,KeyError,OverflowError):
         return payload,True
-    with transaction(True) as db:
-        db.execute("UPDATE campus_weather SET payload=?,failed=0 WHERE location=?",(json.dumps(payload),key))
+    try:
+        with transaction(True) as db:
+            db.execute("UPDATE campus_weather SET payload=?,failed=0 WHERE location=?",(json.dumps(payload),key))
+    except HTTPException as e:
+        if e.status_code != 409: raise
     return payload,False
 
 

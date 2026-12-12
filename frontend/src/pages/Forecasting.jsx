@@ -22,7 +22,7 @@ function Body({d, room}) {
     <div className="stats">
       <Stat label="Forecast issued" value={time(d.issued)} unit="IST" note={date(d.issued) + ' · simulation clock'}/>
       <Stat label="Model version" value="LightGBM v2" note={d.model + ' · one model per room'}/>
-      <Stat label="Horizon" value={d.horizon.intervals} unit="× 15 min" note={stamp(d.horizon.from) + ' → ' + time(d.horizon.to)}/>
+      <Stat label="Horizon" value={d.horizon.intervals} unit="× 15 min" note={stamp(d.horizon.from) + ' → ' + stamp(d.horizon.to)}/>
       <Stat label="Training period" value={dm(ev.train_from) + ' – ' + dm(ev.train_through)} note={ev.train_from.slice(0, 4) + ' · simulated readings'}/>
       <Stat label="Held-out evaluation" value={dm(ev.test_from) + ' – ' + dm(ev.test_through)} note="Final week, never used in training"/>
     </div>
@@ -45,9 +45,9 @@ function Body({d, room}) {
             <td>{pct(r.mae.model_smape)}</td><td>{pct(r.mae.interval_coverage_80)}</td>
             <td>{fmt(r.mae.cv_mean.model_mae_kw, 3)} / {fmt(r.mae.cv_mean.baseline_mae_kw, 3)} kW</td></tr>)}</tbody></table></div>
         <h3>Rolling-origin evaluation, campus total</h3>
-        <table><thead><tr><th>Fold (test week)</th><th>Model MAE</th><th>Baseline MAE</th><th>Model CV-RMSE</th><th>Baseline CV-RMSE</th></tr></thead><tbody>
+        <div className="scroll"><table><thead><tr><th>Fold (test week)</th><th>Model MAE</th><th>Baseline MAE</th><th>Model CV-RMSE</th><th>Baseline CV-RMSE</th></tr></thead><tbody>
           {ev.campus_folds.map((f, i) => <tr key={f.fold}><td>{f.fold}: {dm(ev.rooms[d.rooms[0].id].folds[i].test_from)} – {dm(ev.rooms[d.rooms[0].id].folds[i].test_through)}</td>
-            <td>{fmt(f.model.mae_kw, 3)} kW</td><td>{fmt(f.baseline.mae_kw, 3)} kW</td><td>{pct(f.model.cv_rmse)}</td><td>{pct(f.baseline.cv_rmse)}</td></tr>)}</tbody></table>
+            <td>{fmt(f.model.mae_kw, 3)} kW</td><td>{fmt(f.baseline.mae_kw, 3)} kW</td><td>{pct(f.model.cv_rmse)}</td><td>{pct(f.baseline.cv_rmse)}</td></tr>)}</tbody></table></div>
         <p className="message small"><b>Read this before quoting the numbers.</b> {ev.data_note}</p>
       </Card>
       <Card title={'What drives the forecast' + (selected ? ': ' + selected.name : '')} aside={<span className="muted">kW, average over 96 intervals</span>}>
@@ -59,7 +59,8 @@ function Body({d, room}) {
             {contributions.groups.map(g => <tr key={g.group}><td>{g.group}</td><td>{g.mean_kw >= 0 ? '+' : ''}{fmt(g.mean_kw, 3)} kW</td><td>{fmt(g.mean_abs_kw, 3)} kW</td></tr>)}
             <tr><td>Model base value</td><td colSpan="2">{fmt(contributions.base_kw, 3)} kW</td></tr></tbody></table>
           <p className="muted small">{contributions.method}.</p></>
-          : <p>Select a single room to see TreeSHAP contributions for its forecast.</p>}
+          : <p>{d.room === 'all' ? 'Select a single room to see TreeSHAP contributions for its forecast.'
+              : 'Feature contributions are not available in this deployment: it runs an exported copy of the LightGBM trees, which cannot compute TreeSHAP values.'}</p>}
       </Card>
     </div>
     <Card title="Forecast inputs and calendar assumptions">

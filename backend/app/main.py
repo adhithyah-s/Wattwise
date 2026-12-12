@@ -124,7 +124,7 @@ def session(admin=Depends(auth.require_account)):
 def check_clock(db, cmd):
     run = active(db)
     if run["id"] != cmd.run or run["clock"] != cmd.clock.isoformat():
-        raise HTTPException(409,"Simulation changed. Refresh before trying again.")
+        raise HTTPException(409,"The simulation was changed in another window or by another user. The clock above is now up to date: try again.")
     return cmd.run,cmd.clock
 
 
@@ -483,7 +483,7 @@ def decide(rid: str, cmd: Decision, admin=Admin):
 
 def history_rows(db, run):
     events = []
-    for event in db.execute("""SELECT e.*,r.room,r.equipment,r.plans FROM events e JOIN recommendations r
+    for event in db.execute("""SELECT e.*,r.room,r.equipment,r.plans,r.horizon FROM events e JOIN recommendations r
                                ON e.recommendation=r.id WHERE e.run=? ORDER BY e.rowid DESC""",(run,)):
         intervals = [dict(r) for r in db.execute("SELECT * FROM savings WHERE recommendation=? ORDER BY time",
                                                 (event["recommendation"],))]
@@ -491,8 +491,10 @@ def history_rows(db, run):
             i["saved_kwh"] = round(i["reference_kwh"] - i["actual_kwh"], 3)
             i["saved_inr"] = config.impact(i["saved_kwh"])["inr"]
             i["saved_co2_kg"] = config.impact(i["saved_kwh"])["co2_kg"]
-        data = {k: event[k] for k in event.keys() if k != "plans"}
-        events.append({**data, "room_name": ROOMS[event["room"]]["name"], "intervals":intervals,
+        data = {k: event[k] for k in event.keys() if k not in ("plans", "horizon")}
+        # Savings are measured for each interval up to the recommendation's horizon.
+        expected = max(0, int((datetime.fromisoformat(event["horizon"]) - datetime.fromisoformat(event["time"])) // STEP))
+        events.append({**data, "room_name": ROOMS[event["room"]]["name"], "intervals":intervals, "expected_intervals": expected,
                        "estimated_kwh": json.loads(event["plans"])[0]["saving"],
                        "saved_kwh":round(sum(r["reference_kwh"]-r["actual_kwh"] for r in intervals),3),
                        "saved":config.impact(sum(r["reference_kwh"]-r["actual_kwh"] for r in intervals)),

@@ -19,6 +19,7 @@ from .storage import ROOT, transaction
 COOKIE = "wattwise_session"
 IDLE = timedelta(minutes=int(os.getenv("WATTWISE_SESSION_IDLE_MINUTES", "30")))
 ABSOLUTE = timedelta(hours=8)
+TOUCH = timedelta(seconds=60)
 ITERATIONS = 240_000
 ADMIN_ROLE = "Campus Facilities Administrator"
 WINDOW = 900  # seconds
@@ -123,24 +124,40 @@ def public(account, csrf, expires):
             "notice": "Prototype login. Not connected to BMSIT&M's identity system."}
 
 
+def _quiet_write(statement, params):
+    """Housekeeping write (session touch or cleanup). On the hosted build every write uploads the whole
+    database with an etag check, so two parallel page requests would otherwise make each other fail with 409.
+    Losing one of these writes is harmless, so a conflict is ignored."""
+    try:
+        with transaction(True) as db:
+            db.execute(statement, params)
+    except HTTPException as e:
+        if e.status_code != 409:
+            raise
+
+
 def _session(request: Request):
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "Sign in required.")
     digest = hashlib.sha256(token.encode()).hexdigest()
-    with transaction(True) as db:
+    # Read-only check: ordinary page loads must not write, so parallel requests never conflict.
+    with transaction() as db:
         row = db.execute("SELECT * FROM sessions WHERE token=?", (digest,)).fetchone()
         current = now()
-        if not row or current >= datetime.fromisoformat(row["expires"]) or \
-                current - datetime.fromisoformat(row["last_seen"]) >= IDLE:
-            if row:
-                db.execute("DELETE FROM sessions WHERE token=?", (digest,))
-            raise HTTPException(401, "Your session expired. Sign in again.")
-        account = find_account(db, row["campus_id"])
-        if not account:
-            db.execute("DELETE FROM sessions WHERE token=?", (digest,))
-            raise HTTPException(401, "This account is no longer active.")
-        db.execute("UPDATE sessions SET last_seen=? WHERE token=?", (current.isoformat(), digest))
+        expired = not row or current >= datetime.fromisoformat(row["expires"]) or \
+            current - datetime.fromisoformat(row["last_seen"]) >= IDLE
+        account = None if expired else find_account(db, row["campus_id"])
+    if expired:
+        if row:
+            _quiet_write("DELETE FROM sessions WHERE token=?", (digest,))
+        raise HTTPException(401, "Your session expired. Sign in again.")
+    if not account:
+        _quiet_write("DELETE FROM sessions WHERE token=?", (digest,))
+        raise HTTPException(401, "This account is no longer active.")
+    # Refresh the idle timer at most once a minute instead of on every request.
+    if current - datetime.fromisoformat(row["last_seen"]) >= TOUCH:
+        _quiet_write("UPDATE sessions SET last_seen=? WHERE token=?", (current.isoformat(), digest))
     return {**public(account, row["csrf"], min(current + IDLE, datetime.fromisoformat(row["expires"]))),
             "token": digest}
 
