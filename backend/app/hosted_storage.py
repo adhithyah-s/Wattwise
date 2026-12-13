@@ -14,18 +14,26 @@ OBJECT_NAME = "simulator/active.sqlite3.gz"
 SEED = Path(__file__).with_name("seed.sqlite3.gz")
 
 
+# A warm serverless instance keeps the last snapshot it saw. The etag check below still runs on every
+# request, so a cached copy is only reused while it is the current version.
+_last = {"etag": None, "packed": None}
+
+
 def load_snapshot(client):
     metadata = client.get(BLOB_API, params={"url": OBJECT_NAME})
     if metadata.status_code == 404:
         return SEED.read_bytes(), None
     metadata.raise_for_status()
     item = metadata.json()
+    if item.get("etag") and item["etag"] == _last["etag"]:
+        return _last["packed"], item["etag"]
     url = item["url"]
     target = urlsplit(url)
     if target.scheme != "https" or not (target.hostname or "").endswith(".private.blob.vercel-storage.com"):
         raise RuntimeError("Invalid private store URL")
     response = client.get(url, params={"cache": "0"})
     response.raise_for_status()
+    _last.update(etag=item["etag"], packed=response.content)
     return response.content, item["etag"]
 
 

@@ -1,11 +1,42 @@
-import React from 'react';
-import {fmt, kw, kwh, stamp, time, date, inr, co2, pct} from '../api/client';
-import {useData, Loader, Card, Stat, Tag, Tabs} from '../components/common';
+import React, {useEffect, useRef, useState} from 'react';
+import {fmt, kw, kwh, stamp, time, date, inr, co2, pct, request, AuthError} from '../api/client';
+import {Loader, Card, Stat, Tag, Tabs} from '../components/common';
 import {LineChart, BarChart} from '../components/charts';
+
+// Each room is a separate server request, and on the hosted build every request has to load the
+// database first, so switching rooms used to wait about a second. Keep every room's answer for the
+// current simulation clock and fetch the other rooms in the background once the first one is shown.
+function useForecasts(room, revision) {
+  const [store, setStore] = useState({revision, data: {}, error: ''});
+  const pending = useRef(new Set());
+  const current = store.revision === revision ? store : {revision, data: {}, error: ''};
+  useEffect(() => { pending.current = new Set(); setStore(s => s.revision === revision ? s : {revision, data: {}, error: ''}); }, [revision]);
+
+  function load(key) {
+    if (pending.current.has(key)) return Promise.resolve();
+    pending.current.add(key);
+    return request('/forecasting?room=' + key)
+      .then(d => setStore(s => s.revision === revision ? {...s, data: {...s.data, [key]: d}} : s))
+      .catch(e => { pending.current.delete(key); if (key === room && !(e instanceof AuthError)) setStore(s => ({...s, error: e.message})); });
+  }
+
+  useEffect(() => { if (!current.data[room]) load(room); }, [room, revision]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  const shown = current.data[room];
+  useEffect(() => {
+    if (!shown) return;
+    const rest = ['all', ...shown.rooms.map(r => r.id)].filter(k => k !== room && !current.data[k]);
+    let stop = false;
+    (async () => { for (const key of rest) { if (stop) return; await load(key); } })();  // one at a time, to stay light on the server
+    return () => { stop = true; };
+  }, [!!shown, revision]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  return {data: shown || null, error: shown ? '' : current.error, loading: !shown};
+}
 
 export default function Forecasting({revision, path}) {
   const room = path[1] || 'all';
-  const state = useData('/forecasting?room=' + room, revision);
+  const state = useForecasts(room, revision);
   return <>
     <div className="page-head"><div><p className="eyebrow">Forecasting</p><h1>Next-day demand forecast</h1></div>
       <Tabs items={[['/forecasting', 'Forecast and waste prediction']]} current="/forecasting"/></div>
