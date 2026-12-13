@@ -2,12 +2,14 @@
 import gzip
 import os
 import sqlite3
+from tempfile import TemporaryDirectory
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
+from .storage import SCHEMA
 
 BLOB_API = "https://vercel.com/api/blob"
 OBJECT_NAME = "simulator/active.sqlite3.gz"
@@ -33,8 +35,9 @@ def load_snapshot(client):
         raise RuntimeError("Invalid private store URL")
     response = client.get(url, params={"cache": "0"})
     response.raise_for_status()
-    _last.update(etag=item["etag"], packed=response.content)
-    return response.content, item["etag"]
+    etag = item.get("etag") or response.headers["etag"]
+    _last.update(etag=etag, packed=response.content)
+    return response.content, etag
 
 
 def store_snapshot(client, payload, etag):
@@ -56,16 +59,33 @@ def store_snapshot(client, payload, etag):
 @contextmanager
 def cloud_transaction(write):
     headers = {"Authorization": "Bearer " + os.environ["BLOB_READ_WRITE_TOKEN"], "x-api-version": "12"}
-    with httpx.Client(headers=headers, timeout=25) as client:
+    with httpx.Client(headers=headers, timeout=25) as client, TemporaryDirectory() as directory:
         packed, etag = load_snapshot(client)
-        db = sqlite3.connect(":memory:")
+        path = Path(directory) / "snapshot.sqlite3"
+        path.write_bytes(gzip.decompress(packed))
+        db = sqlite3.connect(path)
         try:
-            db.deserialize(gzip.decompress(packed))
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
+            # Existing hosted snapshots receive the same schema upgrades as local databases.
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            if write and db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                from .main import reset
+                from .simulator import ROOMS
+                from .storage import active
+                run = active(db)
+                rooms = {row[0] for row in db.execute(
+                    "SELECT DISTINCT room FROM readings WHERE run=?", (run["id"],)
+                )} if run else set()
+                if rooms != set(ROOMS):
+                    reset(db)
+                db.execute("PRAGMA user_version=1")
             yield db
             db.commit()
-            if write and db.total_changes:
-                store_snapshot(client, gzip.compress(db.serialize(), compresslevel=1), etag)
+            changed = write and db.total_changes
         finally:
             db.close()
+        if changed:
+            store_snapshot(client, gzip.compress(path.read_bytes(), compresslevel=1), etag)

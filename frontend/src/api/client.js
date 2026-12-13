@@ -15,7 +15,11 @@ export async function request(path, body, retried = false) {
     options.headers = {'Content-Type': 'application/json', 'X-CSRF-Token': csrf};
     options.body = JSON.stringify(body);
   }
-  const response = await fetch('/api' + path, options);
+  let response = await fetch('/api' + path, options);
+  // Concurrent reads can race when the hosted session records its last activity.
+  if (body === undefined && response.status === 409) {
+    response = await fetch('/api' + path, options);
+  }
   if (response.status === 401) {
     const problem = await response.json().catch(() => ({}));
     window.dispatchEvent(new CustomEvent('wattwise:signed-out', {detail: problem.detail}));

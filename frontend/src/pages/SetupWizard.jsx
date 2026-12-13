@@ -8,7 +8,7 @@ const ROOM_TYPES = ['Classroom', 'Lab', 'Seminar hall', 'Office', 'Library', 'Ot
 
 export const OCCUPANCY_MODES = [
   ['timetable', 'Estimate from my timetable', 'During a scheduled class a room counts as full (its capacity). Outside class hours and on holidays it counts as empty. A sensor or a count you type on the dashboard replaces the estimate for 30 minutes.'],
-  ['sensor', 'I will connect a sensor', 'You get a key for each room straight after signup. A people counter or door sensor sends counts with that key. Rooms show no count until it does.'],
+  ['sensor', 'I will connect a sensor', 'A people counter sends counts to WattWise with a room key. Send an update at least every 30 minutes. You can generate keys at signup or later under Campus data. No external occupancy API key is required.'],
   ['csv', 'I will upload counts as a CSV', 'Upload past or daily counts in an “occupants” column with your meter readings. You can add more later under Edit campus data.'],
 ];
 
@@ -76,6 +76,7 @@ export default function SetupWizard({onComplete}) {
   const [files, setFiles] = useState({timetable: '', calendar: '', equipment: '', readings: ''});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [weatherBusy, setWeatherBusy] = useState(false);
   const [keys, setKeys] = useState(null);
   const [makeKeys, setMakeKeys] = useState(null);
   const [saved, setSaved] = useState(false);
@@ -113,6 +114,9 @@ export default function SetupWizard({onComplete}) {
       if (!rooms.length) return 'Add at least one room.';
       const bad = rooms.find(r => !r.name.trim() || !/^\d+$/.test(String(r.capacity)) || Number(r.capacity) < 1);
       if (bad) return 'Give every room a name and a capacity of at least 1 person.';
+      if (new Set(rooms.map(r => r.name.trim().toLowerCase())).size !== rooms.length)
+        return 'Give each room a different name so you can tell them apart on the dashboard.';
+      if (ids.some(id => id.length > 80)) return 'Use room IDs of at most 80 characters. Shorten the name or upload a rooms CSV with shorter IDs.';
     }
     if (step === 2 && !files.timetable) {
       const bad = blocks.find(b => !b.days.length || !b.start || !b.end || b.end <= b.start);
@@ -145,8 +149,17 @@ export default function SetupWizard({onComplete}) {
         occupancy_mode: mode, datasets: datasets()});
       setCsrf(result.csrf);
       const made = [];
-      if (wantKeys)
-      for (const [i, r] of rooms.entries()) made.push({name: r.name, room: ids[i], key: (await request('/account/devices/key?room=' + encodeURIComponent(ids[i]), {})).key});
+      if (wantKeys) {
+        for (const [i, r] of rooms.entries()) {
+          try {
+            const {key} = await request('/account/devices/key?room=' + encodeURIComponent(ids[i]), {});
+            made.push({name: r.name, room: ids[i], key});
+          } catch {
+            setError('Your account was created. Key setup stopped at ' + r.name + '. Finish connecting rooms under Campus data → Device keys.');
+            break;
+          }
+        }
+      }
       setSession(result); setKeys(made);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
@@ -158,6 +171,7 @@ export default function SetupWizard({onComplete}) {
       <p className="recovery-code"><code>{session.recovery_code}</code> <button type="button" onClick={() => navigator.clipboard?.writeText(session.recovery_code)}>Copy</button></p>
       <label className="choice-inline"><input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)}/><span>I have saved my recovery code</span></label>
     </section>
+    {error && <p role="alert" className="message bad">{error}</p>}
     {keys.length > 0 && <section className="card"><h2>Your room device keys</h2>
       <p>Copy each key into the meter or people counter for that room now. Keys are shown only once. You can make a new key, or delete one, any time from the profile menu under Campus data.</p>
       <div className="scroll"><table><thead><tr><th>Room</th><th>Room ID</th><th>Key</th></tr></thead>
@@ -172,11 +186,11 @@ export default function SetupWizard({onComplete}) {
   return <main className="page account-page">
     <a href="#/login">← Login</a>
     <h1>Set up your campus</h1>
-    <p>Seven short steps. Only your account and your rooms are required. Everything else has a sensible default and can be changed later under Edit campus data.</p>
+    <p>Seven short steps. Enter your account details, campus name and at least one room. You can review the defaults now and edit campus data later.</p>
     <ol className="wizard-steps">{STEPS.map((s, i) => <li key={s} aria-current={i === step ? 'step' : undefined} className={i < step ? 'done' : ''}>
-      {i < step ? <button type="button" className="link" onClick={() => { setError(''); setStep(i); }}>{s}</button> : s}</li>)}</ol>
+      {i < step ? <button type="button" className="link" disabled={busy} onClick={() => { setError(''); setStep(i); }}>{s}</button> : s}</li>)}</ol>
 
-    <form onSubmit={e => { e.preventDefault(); step === STEPS.length - 1 ? create() : next(); }}>
+    <form onSubmit={e => { e.preventDefault(); if (busy || weatherBusy) return; step === STEPS.length - 1 ? create() : next(); }}>
       {step === 0 && <>
         <fieldset><legend>Your account</legend>
           <div className="form-grid">
@@ -195,9 +209,9 @@ export default function SetupWizard({onComplete}) {
             {field(campus, setCampus, 'tariff', 'Electricity tariff (₹ per kWh)', {type: 'number', step: 'any', min: 0, required: true})}
             {field(campus, setCampus, 'emissions', 'Emissions factor (kg CO₂ per kWh)', {type: 'number', step: 'any', min: 0, required: true})}
           </div>
-          <p className="hint">Tariff and emissions start with typical Indian grid values. Change them if your electricity bill says otherwise.</p>
+          <p className="hint">These are example values. Use the tariff on your electricity bill and the emissions factor for your grid.</p>
         </fieldset>
-        <OutdoorWeather value={campus.outdoor_weather} onChange={v => setCampus(c => ({...c, outdoor_weather: v}))}/>
+        <OutdoorWeather timezone={campus.timezone} onBusy={setWeatherBusy} value={campus.outdoor_weather} onChange={v => setCampus(c => ({...c, outdoor_weather: v}))}/>
       </>}
 
       {step === 1 && <fieldset><legend>Rooms · required</legend>
@@ -213,6 +227,8 @@ export default function SetupWizard({onComplete}) {
         <CsvUpload label="rooms" value="" onError={setError} onChange={text => {
           const rows = parseCsv(text);
           if (!rows.length || !('name' in rows[0]) || !('capacity' in rows[0])) { setError('The rooms CSV needs at least name and capacity columns.'); return; }
+          const supplied = rows.map(r => r.room).filter(Boolean);
+          if (new Set(supplied).size !== supplied.length) { setError('Use a unique room ID for each row.'); return; }
           setError(''); setBlocks([]); setEquipment([]);
           setRooms(rows.map(r => ({uid: uid(), id: r.room || undefined, name: r.name, type: r.type || 'Classroom', capacity: r.capacity, idle_kw: r.idle_kw})));
         }}/>
@@ -224,7 +240,7 @@ export default function SetupWizard({onComplete}) {
         {!files.timetable && rooms.map(r => {
           const mine = blocks.map((b, i) => [b, i]).filter(([b]) => b.room === r.uid);
           return <div key={r.uid} className="room-block"><h3>{r.name}</h3>
-            {!mine.length && <p className="small muted">No fixed schedule. This room is treated as empty unless a sensor or a typed count says otherwise.</p>}
+            {!mine.length && <p className="small muted">No fixed schedule. A measured count is needed to flag an empty room.</p>}
             {mine.map(([b, i]) => <div key={i} className="block-row">
               <div className="day-picks" role="group" aria-label={'Days for ' + r.name}>{DAYS.map(d => <label key={d} className="day">
                 <input type="checkbox" checked={b.days.includes(d)} onChange={e => editBlock(i, {days: e.target.checked ? DAYS.filter(x => x === d || b.days.includes(x)) : b.days.filter(x => x !== d)})}/>{d.slice(0, 3)}</label>)}</div>
@@ -241,7 +257,7 @@ export default function SetupWizard({onComplete}) {
       </fieldset>}
 
       {step === 3 && <fieldset><legend>Holidays · optional</legend>
-        <p>Mark days the campus is closed. On these days every room counts as empty, so anything left running shows up as waste.</p>
+        <p>Mark days the campus is closed. The timetable estimates zero people on these days. Fresh counts still take priority.</p>
         {!files.calendar && <>
           {holidays.length ? <div className="scroll"><table className="edit-table"><thead><tr><th>Date</th><th>Name</th><th/></tr></thead>
             <tbody>{holidays.map((h, i) => <tr key={i}>
@@ -284,6 +300,9 @@ export default function SetupWizard({onComplete}) {
         <dl className="review">
           <dt>Account</dt><dd>{account.name} · {account.email}</dd>
           <dt>Campus</dt><dd>{campus.campus} · {campus.timezone} · ₹{campus.tariff}/kWh · {campus.emissions} kg CO₂/kWh</dd>
+          <dt>Weather</dt><dd>{campus.outdoor_weather?.source === 'Open-Meteo'
+            ? 'Open-Meteo · ' + campus.outdoor_weather.latitude + ', ' + campus.outdoor_weather.longitude
+            : campus.outdoor_weather ? 'Manual · ' + campus.outdoor_weather.temperature_c + ' °C' : 'No location or temperature set'}</dd>
           <dt>Rooms</dt><dd>{rooms.map(r => r.name + ' (' + r.capacity + ')').join(', ')}</dd>
           <dt>Class schedule</dt><dd>{files.timetable ? 'Uploaded CSV' : blocks.length ? blocks.map(b => nameOf(b.room) + ': ' + b.days.map(d => d.slice(0, 3)).join(' ') + ' ' + b.start + '–' + b.end).join('; ') : 'None'}</dd>
           <dt>Holidays</dt><dd>{files.calendar ? 'Uploaded CSV' : holidays.length ? holidays.map(h => h.date + ' ' + h.name).join(', ') : 'None'}</dd>
@@ -291,14 +310,14 @@ export default function SetupWizard({onComplete}) {
           <dt>Equipment</dt><dd>{files.equipment ? 'Uploaded CSV' : equipment.length ? equipment.length + ' items' : 'None. Rooms idle at 0.3 kW.'}</dd>
         </dl>
         <label className="choice-inline"><input type="checkbox" checked={wantKeys} onChange={e => setMakeKeys(e.target.checked)}/>
-          <span><b>Make a device key for each room now</b><br/><span className="small muted">A device key (API key) lets a smart meter or people counter send readings to WattWise by itself. You can also make keys later. Weather needs no key: it comes from the free Open-Meteo service.</span></span></label>
+          <span><b>Make a device key for each room now</b><br/><span className="small muted">A device key (API key) lets a smart meter or people counter send readings to WattWise by itself. You can also make keys later. You don’t need to supply a weather key.</span></span></label>
         <p className="small muted">Without a device, power readings can come from a readings CSV or a value you type with a room’s count.</p>
       </fieldset>}
 
       {error && <p role="alert" className="message bad">{error}</p>}
       <div className="wizard-nav">
-        {step > 0 && <button type="button" onClick={() => { setError(''); setStep(s => s - 1); }}>Back</button>}
-        <button className="primary big" disabled={busy}>{step === STEPS.length - 1 ? (busy ? 'Creating…' : 'Create account') : [3, 5].includes(step) && !(step === 3 ? holidays.length || files.calendar : equipment.length || files.equipment) ? 'Skip' : 'Next'}</button>
+        {step > 0 && <button type="button" disabled={busy} onClick={() => { setError(''); setStep(s => s - 1); }}>Back</button>}
+        <button className="primary big" disabled={busy || weatherBusy}>{step === STEPS.length - 1 ? (busy ? 'Creating…' : 'Create account') : [3, 5].includes(step) && !(step === 3 ? holidays.length || files.calendar : equipment.length || files.equipment) ? 'Skip' : 'Next'}</button>
       </div>
     </form>
   </main>;

@@ -45,18 +45,21 @@ function FlagCard({flag}) {
 function CampusWeather() {
   const [revision, setRevision] = useState(0);
   const state = useData('/overview/weather', revision);
-  useEffect(() => {
-    const timer = setInterval(() => setRevision(n => n + 1), 15 * 60 * 1000);
-    return () => clearInterval(timer);
-  }, []);
   const current = state.data?.current;
-  const failed = state.error || state.data?.failed;
+  const failed = Boolean(state.error || state.data?.failed);
+  useEffect(() => {
+    if (state.loading) return;
+    const timer = setTimeout(() => setRevision(n => n + 1), failed ? 30_000 : 15 * 60_000);
+    return () => clearTimeout(timer);
+  }, [state.loading, failed]);
   let note = failed ? 'Weather temporarily unavailable' : 'Fetching weather…';
   if (current) {
-    note = <>{condition(current.weather_code)} · real time {time(current.as_of)} IST, not the simulation clock<br/>
+    note = <>{condition(current.weather_code)} · Bengaluru · {stamp(current.as_of)}<br/>
       {failed && 'Last available · '}<a href="https://open-meteo.com/" rel="noreferrer" target="_blank">Open-Meteo</a></>;
   }
-  return <Stat label="Live weather (real time)" value={current ? current.temperature_c : '—'} unit={current ? '°C' : ''} note={note}/>;
+  return <Stat label={failed ? (current ? "Last available weather" : "Campus weather") : "Campus weather · Open-Meteo"} value={current ? current.temperature_c : '—'} unit={current ? '°C' : ''}
+    note={<>{note}{failed && <button className="link" disabled={state.loading}
+      onClick={() => setRevision(n => n + 1)}>Retry weather</button>}</>}/>;
 }
 
 function Main({d}) {

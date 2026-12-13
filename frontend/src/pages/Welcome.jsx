@@ -7,8 +7,8 @@ import './welcome.css';
 
 const views = [
   ['Dashboard', 'See which rooms are drawing power. Compare meter readings with class schedules and occupancy to find equipment running after a room empties.'],
-  ['Forecasting', 'Explore the next 24 hours in 15-minute intervals. See how the timetable, temperature forecast and past demand shape the prediction.'],
-  ['Optimization', 'Compare switching equipment off now, waiting or keeping it on. Review the return risk and estimated savings before approving a plan.']
+  ['Forecasting', 'Forecast demand in 15-minute intervals using your timetable, holidays and past meter readings. See which rooms have enough history.'],
+  ['Optimization', 'Review possible waste, record a switch-off and check subsequent meter readings. The demo also compares three plans and their return risks.']
 ];
 const figures = [
   [demand, 'Campus demand', 'Meter readings alongside the forecast'],
@@ -22,13 +22,13 @@ export default function Welcome() {
     <main>
       <section className="ww-hero"><h1>WattWise</h1><p>Campus energy monitoring, forecasting and optimization.</p></section>
       <section className="ww-story"><h2>Where does the campus use <em>energy</em> after class?</h2>
-        <p>When Computer Lab A empties, its workstations can still draw 2 kW. WattWise brings the timetable, room readings and equipment status together so facilities teams can see what is running and decide what to switch off.</p>
+        <p>In the demo, when Computer Lab A empties, its workstations can still draw 2 kW. WattWise brings the timetable, room readings and equipment status together so facilities teams can see what is running and decide what to switch off.</p>
       </section>
       <section className="ww-views" aria-label="Explore WattWise">{views.map(([title,copy])=><section key={title}><h2>{title}</h2><p>{copy}</p></section>)}</section>
       <section className="ww-show"><h2>Inside the dashboard</h2><p>Simulated campus readings from the WattWise demo.</p>
         <div className="ww-gallery">{figures.map(([src,title,caption])=><figure key={title}><div><img src={src} alt={caption}/></div><figcaption><strong>{title}</strong>{caption}</figcaption></figure>)}</div>
       </section>
     </main>
-    <footer><strong>WattWise</strong><span>Campus energy prototype</span><span>Timetable and calendar from published college records. Meter readings, occupancy, weather and savings are simulated.</span><a href="#/register">Create an account →</a><a href="#/login">Account login →</a></footer>
+    <footer><strong>WattWise</strong><span>Campus energy prototype</span><span>The demo uses published schedules and simulated readings and savings. The weather card uses Open-Meteo. Your account uses your own campus data.</span><a href="#/register">Create an account →</a><a href="#/login">Account login →</a></footer>
   </div>;
 }

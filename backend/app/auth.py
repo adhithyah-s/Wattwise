@@ -45,7 +45,8 @@ def verify_password(password, stored):
 def admins():
     path = os.getenv("WATTWISE_ADMINS_FILE", str(ROOT / "config" / "admins.json"))
     try:
-        data = json.loads(open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
     except FileNotFoundError:
         return {}
     return {a["campus_id"].upper(): a for a in data.get("admins", []) if a.get("active", True)}

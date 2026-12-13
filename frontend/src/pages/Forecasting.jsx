@@ -86,9 +86,9 @@ function Body({d, room}) {
           <BarChart unit="kW" label="Average absolute contribution of each input group" height={210}
             rows={contributions.groups.map(g => ({label: g.group.replace(' (same time last week)', ''), values: {abs: g.mean_abs_kw}}))}
             series={[{key: 'abs', label: 'Average absolute contribution', color: '#6a4ce2'}]}/>
-          <table><thead><tr><th>Input group</th><th>Net effect</th><th>Typical size</th></tr></thead><tbody>
+          <div className="scroll"><table><thead><tr><th>Input group</th><th>Net effect</th><th>Typical size</th></tr></thead><tbody>
             {contributions.groups.map(g => <tr key={g.group}><td>{g.group}</td><td>{g.mean_kw >= 0 ? '+' : ''}{fmt(g.mean_kw, 3)} kW</td><td>{fmt(g.mean_abs_kw, 3)} kW</td></tr>)}
-            <tr><td>Model base value</td><td colSpan="2">{fmt(contributions.base_kw, 3)} kW</td></tr></tbody></table>
+            <tr><td>Model base value</td><td colSpan="2">{fmt(contributions.base_kw, 3)} kW</td></tr></tbody></table></div>
           <p className="muted small">{contributions.method}.</p></>
           : <p>{d.room === 'all' ? 'Select a single room to see TreeSHAP contributions for its forecast.'
               : 'Feature contributions are not available in this deployment: it runs an exported copy of the LightGBM trees, which cannot compute TreeSHAP values.'}</p>}
@@ -98,9 +98,9 @@ function Body({d, room}) {
       <div className="grid two inner">
         <ul className="inputs">{d.inputs.map(i => <li key={i.name}><b>{i.name}.</b> {i.detail}</li>)}</ul>
         <div>
-          <table><thead><tr><th>Target date</th><th>Calendar</th><th>Events</th></tr></thead><tbody>
+          <div className="scroll"><table><thead><tr><th>Target date</th><th>Calendar</th><th>Events</th></tr></thead><tbody>
             {d.calendar.map(c => <tr key={c.date}><td>{c.date}</td><td>{!c.covered ? 'No verified calendar' : c.holiday ? 'Holiday: ' + c.holiday : c.instructional ? (c.assessment ? 'Instructional, assessment day' : 'Instructional day') : 'No classes'}</td>
-              <td>{c.events.join('; ') || '–'}</td></tr>)}</tbody></table>
+              <td>{c.events.join('; ') || '–'}</td></tr>)}</tbody></table></div>
           <p className="small">Weather: {d.weather.label}, {fmt(d.weather.min_c, 1)}–{fmt(d.weather.max_c, 1)} °C.</p>
         </div>
       </div>

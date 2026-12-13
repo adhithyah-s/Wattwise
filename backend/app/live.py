@@ -107,8 +107,11 @@ def merged_readings(db,owner,setup,uploaded):
     initialize(db)
     allowed=rooms(setup)
     records={}
+    current_time = now()
     for row in uploaded:
-        stamp=datetime.fromisoformat(row["interval_end"]).astimezone(timezone.utc).isoformat()
+        when = datetime.fromisoformat(row["interval_end"]).astimezone(timezone.utc)
+        if when > current_time: continue  # Older imports may include future meter values.
+        stamp=when.isoformat()
         records[row["room"],stamp]={**row,"source":"CSV","kw_source":"CSV","occupants_source":"CSV"}
     for row in db.execute("SELECT * FROM campus_samples WHERE owner=? ORDER BY stamp",(owner,)):
         if row["room"] not in allowed: continue
@@ -135,12 +138,17 @@ def merged_readings(db,owner,setup,uploaded):
     latest={}
     for r in ordered:
         for field in ("kw","occupants"):
-            if r.get(field) not in (None,""): latest.setdefault((r["room"],field),r)
+            if r.get(field) in (None,""): continue
+            # A manually entered count is observed now, even with power for the last completed interval.
+            stamp = r["occupants_received"] if field == "occupants" and r.get("occupants_source") == "Manual" else r["interval_end"]
+            key = (r["room"],field)
+            if key not in latest or datetime.fromisoformat(stamp) > datetime.fromisoformat(latest[key][0]):
+                latest[key] = stamp, r
     for room in sorted(allowed):
         for field,label in (("kw","Meter (kW)"),("occupants","Occupancy (people)")):
-            r=latest.get((room,field))
+            stamp,r=latest.get((room,field),(None,None))
             current.append({"room":room,"signal":label,"value":r[field] if r else None,
-                "last_reading":r["interval_end"] if r else None,"received":r.get(field+"_received") if r else None,
+                "last_reading":stamp,"received":r.get(field+"_received") if r else None,
                 "source":r.get(field+"_source","CSV") if r else None})
     devices=[r[0] for r in db.execute("SELECT room FROM campus_devices WHERE owner=?",(owner,))]
     for record in ordered:
@@ -194,7 +202,7 @@ def weather(key):
                  "weather_code":c["weather_code"],"source":"Open-Meteo","latitude":float(lat),"longitude":float(lon)},
                  "forecast":[{"forecast_time":iso(t),"temperature_c":v} for t,v in
                  zip(result["hourly"]["time"],result["hourly"]["temperature_2m"]) if t>c["time"] and v is not None][:24]}
-    except (httpx.HTTPError,ValueError,TypeError,KeyError,OverflowError):
+    except (httpx.HTTPError,ValueError,TypeError,KeyError,OverflowError,OSError):
         return payload,True
     try:
         with transaction(True) as db:

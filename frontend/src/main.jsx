@@ -73,7 +73,7 @@ function Shell({admin, signOut, path, children, sim}) {
     </header>
     <SimulationBar sim={sim}/>
     <main className="page">{children}</main>
-    <footer className="foot">Prototype for Code Red 2026 PS-09. Meter readings, occupancy, weather, equipment telemetry and savings are <b>Simulated</b>.
+    <footer className="foot">Prototype for Code Red 2026 PS-09. The campus weather card uses Open-Meteo. Meter readings, occupancy, forecast model inputs, equipment telemetry and savings are <b>simulated</b>.
       Timetable and calendar records are imported from BMSIT&amp;M's published PDFs with source links. Login is a prototype and is not connected to BMSIT&amp;M's identity system.</footer>
   </div>;
 }

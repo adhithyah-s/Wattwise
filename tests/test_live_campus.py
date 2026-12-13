@@ -12,6 +12,23 @@ from backend.app import live
 
 
 class LiveCampus(unittest.TestCase):
+    def test_weather_form_uses_only_coordinates_and_handles_outage(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, WATTWISE_DB=str(Path(temp) / "weather.db")), \
+                TestClient(app) as api, patch.object(live, "fetch_weather") as fetch:
+            for params in ({"latitude": 0}, {"longitude": 0}, {"latitude": 91, "longitude": 0},
+                           {"latitude": 0, "longitude": -181}):
+                self.assertEqual(api.get("/api/account/weather", params=params).status_code, 422)
+            fetch.assert_not_called()
+            point = {"latitude": 12.97, "longitude": 77.59}
+            fetch.return_value = httpx.Response(200, request=httpx.Request("GET", "https://api.open-meteo.com"),
+                                                json={"current": {"time": 100, "temperature_2m": 23.5, "weather_code": 3}})
+            weather = api.get("/api/account/weather", params=point)
+            self.assertEqual(weather.status_code, 200)
+            self.assertEqual(weather.json()["temperature_c"], 23.5)
+            fetch.assert_called_once_with({**point, "current": "temperature_2m,weather_code", "timeformat": "unixtime"})
+            fetch.side_effect = httpx.ConnectError("offline")
+            self.assertEqual(api.get("/api/account/weather", params=point).status_code, 503)
+
     def test_room_feed_weather_and_account_isolation(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,WATTWISE_DB=str(Path(temp)/'db')), TestClient(app) as api:
             stamp=datetime.now(timezone.utc).replace(second=0,microsecond=0)
@@ -53,3 +70,6 @@ class LiveCampus(unittest.TestCase):
                 self.assertEqual(bundle['forecast'][0]['temperature_c'],26)
                 self.assertEqual(live.weather('13.0,77.0'),(bundle,False))
                 fetch.assert_called_once()
+                args = fetch.call_args.kwargs["params"]
+                self.assertEqual((args["latitude"], args["longitude"]), ("13.0", "77.0"))
+                self.assertEqual((args["hourly"], args["forecast_hours"]), ("temperature_2m", 25))

@@ -41,4 +41,15 @@
 .ww-actions { display:flex; gap:10px; align-items:center; }
 .ww-signup { padding:8px 22px; border-radius:999px; text-transform:uppercase; letter-spacing:.08em; font-size:14px; background:var(--blue); color:white; border:1px solid var(--blue); }
 .ww-signup:hover,.ww-signup:focus-visible { filter:brightness(1.08); text-decoration:none; }
-@media (max-width:520px){ .ww-signup,.ww-login{ padding:7px 14px; font-size:12px; } }
+@media (max-width:560px){
+  .ww-home header { gap:8px; padding-inline:12px; }
+  .ww-home .brand { font-size:16px; gap:5px; }
+  .ww-actions { gap:6px; }
+  .ww-signup,.ww-login { padding:8px 10px; font-size:12px; letter-spacing:.02em; white-space:nowrap; text-transform:none; }
+  .ww-hero { grid-template-columns:minmax(0,1fr); }
+  .ww-home .ww-hero h1 { font-size:17vw; }
+}
+@media (max-width:350px){
+  .ww-home header { flex-wrap:wrap; height:auto; padding-block:8px; justify-content:center; }
+  .ww-actions { justify-content:center; width:100%; }
+}

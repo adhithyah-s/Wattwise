@@ -25,7 +25,7 @@ export default function Timetable({revision}) {
       <p className="muted small">{d.count} entries. Activities that do not state a location on the sheet (placements, library, sports, projects, IIC) are listed but are not counted as room occupancy.</p>
       <div className="scroll tall"><table><thead><tr><th>Day</th><th>Time</th><th>Periods</th><th>Dept</th><th className="semester-col">Semester</th><th>Section</th><th>Subject</th><th>Room</th><th>Type</th><th>Academic year</th><th>Effective</th><th>Source</th><th>Status</th></tr></thead>
         <tbody>{d.rows.map(r => <tr key={r.id}><td>{r.weekday_name}</td><td>{r.start}–{r.end}</td><td>{r.periods}</td><td>{r.department}</td><td className="semester-col">Sem {r.semester}</td><td className="section-col">Section {r.section}</td>
-          <td>{r.subject}</td><td>{r.room}</td><td>{r.kind === 'activity' ? 'Activity (location not stated)' : r.kind}</td><td>{r.academic_year}</td><td>{r.effective_from}</td>
+          <td>{r.subject}</td><td>{r.kind === 'activity' ? 'Not stated' : r.room}</td><td>{r.kind === 'activity' ? 'Activity (location not stated)' : r.kind}</td><td>{r.academic_year}</td><td>{r.effective_from}</td>
           <td><a href={r.source} target="_blank" rel="noreferrer">PDF p.{r.source_page}</a></td><td><span className="pill verified">{r.status}</span></td></tr>)}
           {!d.rows.length && <tr><td colSpan="13">No verified published timetable entries match these filters. WattWise does not invent schedules.</td></tr>}</tbody></table></div>
     </Card>

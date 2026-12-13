@@ -108,6 +108,67 @@ if __name__ == "__main__":
 class WorkspaceViews(GuidedSetup):
     """The friendly views a new account sees: room status, flag advice, a week of waste and the forecast."""
 
+    def test_recent_people_counter_precedes_meter_and_prevents_false_waste(self):
+        self.register()
+        key = self.api.post("/api/account/devices/key?room=lab-1").json()["key"]
+        self.clock.return_value = at(18, 15)
+        for stamp, sample in [(at(18, 5), {"occupants": 4}), (at(18, 15), {"kw": 2.2})]:
+            response = self.api.post("/api/campus/readings", headers={"X-Device-Key": key},
+                                     json={"interval_end": stamp.isoformat(), **sample})
+            self.assertEqual(response.status_code, 200)
+        _, data = self.occupancy()
+        self.assertEqual(data["rooms_now"][0]["status"], "In use")
+        self.assertFalse(data["flags"])
+        self.assertFalse(any(w["kwh"] for w in data["waste_week"]))
+
+    def test_stale_sensor_count_is_not_current(self):
+        self.register(mode="sensor")
+        self.clock.return_value = at(17)
+        self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 3})
+        self.clock.return_value = at(18)
+        key = self.api.post("/api/account/devices/key?room=lab-1").json()["key"]
+        self.api.post("/api/campus/readings", headers={"X-Device-Key": key},
+                      json={"interval_end": at(18).isoformat(), "kw": 2.2})
+        signal, data = self.occupancy()
+        self.assertEqual(signal["value"], "3")  # Retain the historical signal.
+        self.assertIsNone(data["rooms_now"][0]["occupants"])
+        self.assertEqual(data["rooms_now"][0]["status"], "No people count")
+        self.assertEqual(data["flags"], [])
+
+    def test_no_switch_off_when_class_starts_after_last_interval(self):
+        self.register()
+        self.clock.return_value = at(9, 2)
+        self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 2.2})
+        _, data = self.occupancy()
+        self.assertTrue(data["rooms_now"][0]["class_now"])
+        self.assertEqual(data["flags"], [])
+
+    def test_dismissal_is_for_one_interval_only(self):
+        self.register()
+        for minute in (0, 15):
+            self.clock.return_value = at(17, minute)
+            self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 2.2})
+        self.clock.return_value = at(17, 21)
+        decision = {"room": "lab-1", "decision": "dismissed"}
+        self.assertEqual(self.api.post("/api/account/actions", json=decision).status_code, 200)
+        _, data = self.occupancy()
+        self.assertEqual(data["waste_week"][0]["kwh"], 0.5)
+        self.assertEqual(data["rooms_now"][0]["status"], "Marked not waste")
+        self.assertEqual(self.api.post("/api/account/actions", json=decision).status_code, 409)
+        self.clock.return_value = at(17, 30)
+        self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 2.2})
+        _, data = self.occupancy()
+        self.assertIsNone(data["flags"][0]["action"])
+        self.assertEqual(data["waste_week"][0]["kwh"], 1.0)
+
+    def test_future_reading_and_zero_capacity_rejected(self):
+        for dataset, csv in [("readings", f"room,interval_end,kw\nlab-1,{at(11).isoformat()},1.5"),
+                             ("rooms", "room,name,type,capacity\nlab-1,Lab,Lab,0\nroom-2,Room 2,Classroom,50")]:
+            with self.subTest(dataset=dataset):
+                body = wizard_body()
+                body["datasets"][dataset] = csv
+                self.assertEqual(self.api.post("/api/auth/register", json=body).status_code, 422)
+
     def test_empty_account_has_a_checklist_and_no_errors(self):
         self.register()
         data = self.api.get("/api/account/workspace").json()
@@ -182,6 +243,35 @@ class ForecastAndActions(GuidedSetup):
         self.assertLess(lab["mae_model"], 0.3)
         self.assertEqual(len(data["forecast_series"]), 96)
         self.assertTrue(next(c for c in data["checklist"] if c["key"] == "history")["done"])
+
+    def test_partial_campus_forecast_and_missing_weekly_comparison(self):
+        self.register()
+        self.save_readings(self.readings(3))
+        _, data = self.occupancy()
+        lab, other = data["forecast_rooms"]
+        self.assertEqual((lab["slots"], other["slots"]), (96, 0))
+        self.assertIsNone(other["kwh"])
+        self.assertIsNone(other["cost_inr"])
+        self.assertEqual(data["forecast_totals"]["cost_inr"], lab["cost_inr"])
+        self.assertTrue(all(p["baseline"] is None for p in data["forecast_series"]))
+
+    def test_one_week_old_point_does_not_make_a_day_ahead_forecast(self):
+        self.register()
+        first = at(10, 15) - timedelta(days=7)
+        self.save_readings(f"room,interval_end,kw\nlab-1,{first.isoformat()},1\nlab-1,{at(10).isoformat()},1")
+        self.assertEqual(self.occupancy()[1]["forecast_series"], [])
+
+    def test_no_double_count_of_savings_on_two_switch_offs(self):
+        self.register()
+        for minute, kw in [(0, 2.2), (15, 1.2), (30, 0.2)]:
+            self.clock.return_value = at(17, minute)
+            self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": kw})
+            if minute < 30:
+                self.assertEqual(self.api.post("/api/account/actions", json={
+                    "room": "lab-1", "decision": "switched_off"}).status_code, 200)
+        data = self.occupancy()[1]
+        self.assertEqual(sum(a["intervals"] for a in data["actions"]), 2)
+        self.assertEqual(data["savings"]["measured_kwh"], 0.5)
 
     def test_switch_off_is_recorded_and_savings_measured(self):
         self.register()

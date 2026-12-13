@@ -1,0 +1,9 @@
+.venv/
+node_modules/
+runtime/
+.vercel-deploy/
+__pycache__/
+*.pyc
+*.sqlite3
+*.db
+.env*

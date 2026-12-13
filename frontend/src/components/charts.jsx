@@ -27,7 +27,8 @@ export function Legend({items}) {
 }
 
 /** Line chart with a crosshair tooltip. One y-axis, one unit. */
-export function LineChart({points, series, unit, nowIndex, height = 260, label, band}) {
+export function LineChart({points, series, unit, nowIndex, height = 260, label, band, clock}) {
+  const localTime = clock?.time || time;
   const [ref, width] = useWidth();
   const [hover, setHover] = useState(null);
   const values = points.flatMap(p => [...series.map(s => p[s.key]), band ? p.hi : null]).filter(v => v != null);
@@ -40,7 +41,7 @@ export function LineChart({points, series, unit, nowIndex, height = 260, label, 
   // Label whole clock hours (every 6 h, or 12 h on narrow screens) so axis times never look offset from the clock.
   const tickHours = width < 520 ? 12 : 6;
   const ticks = points.map((p, i) => i).filter(i => {
-    const t = time(points[i].time);
+    const t = localTime(points[i].time);
     return t.endsWith(':00') && Number(t.slice(0, 2)) % tickHours === 0;
   });
   function move(e) {
@@ -66,12 +67,12 @@ export function LineChart({points, series, unit, nowIndex, height = 260, label, 
       })()}
       {series.map(s => <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth="2"
         strokeDasharray={s.dash ? '5 4' : undefined} strokeLinejoin="round"/>)}
-      {ticks.map(i => <text key={i} x={x(i)} y={height - 8} textAnchor="middle" className="tick">{time(points[i].time)}</text>)}
+      {ticks.map(i => <text key={i} x={x(i)} y={height - 8} textAnchor="middle" className="tick">{localTime(points[i].time)}</text>)}
       {hp && <g><line x1={x(hover)} x2={x(hover)} y1={plotTop} y2={bottom} className="crosshair"/>
         {series.map(s => hp[s.key] != null && <circle key={s.key} cx={x(hover)} cy={y(hp[s.key])} r="4" fill={s.color} stroke="var(--surface)" strokeWidth="2"/>)}</g>}
     </svg>
     {hp && <div className="tooltip" style={{left: Math.min(x(hover) + 12, width - 190)}}>
-      <strong>{day(hp.time)} · interval ending {time(hp.time)} IST</strong>
+      <strong>{clock ? 'Interval ending ' + clock.stamp(hp.time) : day(hp.time) + ' · interval ending ' + time(hp.time) + ' IST'}</strong>
       {series.map(s => <span key={s.key}><i className="swatch" style={{'--c': s.color}}/>{s.label}: {hp[s.key] == null ? 'no data' : fmt(hp[s.key], 3) + ' ' + unit}</span>)}
       {band && hp.lo != null && <span><i className="swatch" style={{'--c': band.color}}/>{band.label}: {fmt(hp.lo, 3)}–{fmt(hp.hi, 3)} {unit}</span>}
     </div>}

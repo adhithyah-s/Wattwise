@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -73,7 +74,11 @@ SECURITY_HEADERS = {
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        logging.getLogger(__name__).exception("Request failed at %s", request.url.path)
+        raise
     for key, value in SECURITY_HEADERS.items():
         response.headers.setdefault(key, value)
     if request.url.path.startswith("/api/"):

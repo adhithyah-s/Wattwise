@@ -1,0 +1,3 @@
+room,name,type,capacity,idle_kw
+qa-lab,QA Lab,Lab,30,0.3
+qa-hall,QA Hall,Classroom,40,0.3

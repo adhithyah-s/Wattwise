@@ -17,7 +17,7 @@ const help = {
   equipment: 'Include rated and current power in kW, operating state and whether equipment is essential or permits shutdown. Use true or false.',
   timetable: 'List one weekly class per row. Include start and end time in campus local time. Effective date is optional.',
   calendar: 'List teaching dates, holidays and assessments with their names and types.',
-  readings: 'Optional historical import. Connected devices send new readings automatically. For older readings, provide 15-minute interval ends with timezone offsets and average power in kW. Occupancy and temperature in °C are optional. Leave unknown values empty.',
+  readings: 'Importing replaces the previous CSV. Device and manual readings are kept. For older readings, provide 15-minute interval ends with timezone offsets and average power in kW. Occupancy and temperature in °C are optional. Leave unknown values empty.',
   weather: 'Provide forecast timestamps with timezone offsets and predicted temperatures in °C.'
 };
 const blank = {campus:'', timezone:'Asia/Kolkata', tariff:'', emissions:'', datasets:{}};
@@ -50,17 +50,20 @@ export function CampusForm({initial, revision, onComplete, embedded}) {
   const [fields,setFields] = useState([]);
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
+  const [weatherBusy,setWeatherBusy] = useState(false);
   useEffect(()=>{request('/account/fields').then(setFields).catch(e=>setError(e.message));},[]);
   function change(key,value) {setValues(v=>({...v,[key]:value}));}
   function dataset(key,text) {setValues(v=>({...v,datasets:{...v.datasets,[key]:text}}));}
   async function save(event) {
-    event.preventDefault(); setBusy(true); setError('');
+    event.preventDefault();
+    if (weatherBusy || busy) return;
+    setBusy(true); setError('');
     try {
       const profile = Object.fromEntries(new FormData(event.currentTarget));
       const result = await request(editing ? '/account/workspace?revision='+revision : '/auth/register',
         {...values,...profile,tariff:Number(values.tariff),emissions:Number(values.emissions)});
       if (!editing) setCsrf(result.csrf);
-      onComplete(result);
+      await onComplete(result);
     } catch(e) {setError(e.message);} finally {setBusy(false);}
   }
   const Wrap = embedded ? React.Fragment : 'main';
@@ -77,7 +80,7 @@ export function CampusForm({initial, revision, onComplete, embedded}) {
         {[['campus','Campus name'],['timezone','Time zone'],['tariff','Electricity tariff (₹/kWh)'],['emissions','Emissions factor (kg CO₂/kWh)']].map(([key,label],i)=>
           <label key={key}>{label}<input required type={i>1?'number':'text'} step="any" min="0" value={values[key]} onChange={e=>change(key,e.target.value)}/></label>)}
       </fieldset>
-      <OutdoorWeather value={values.outdoor_weather} onChange={v=>change('outdoor_weather',v)}/>
+      <OutdoorWeather timezone={values.timezone} onBusy={setWeatherBusy} value={values.outdoor_weather} onChange={v=>change('outdoor_weather',v)}/>
       <fieldset><legend>Occupancy source</legend><OccupancyChoice value={values.occupancy_mode||'timetable'} onChange={v=>change('occupancy_mode',v)}/></fieldset>
       {fields.filter(({key})=>key!=='weather' && (editing || key!=='readings')).map(({key,label,columns})=>{
         const header=columns.replaceAll('?','');
@@ -93,6 +96,6 @@ export function CampusForm({initial, revision, onComplete, embedded}) {
         </fieldset>;
       })}
       {error && <p role="alert" className="message bad">{error}</p>}
-      <button className="primary big" disabled={busy || !fields.length}>{busy?'Saving…':editing?'Save campus data':'Create account'}</button>
+      <button className="primary big" disabled={busy || weatherBusy || !fields.length}>{busy?'Saving…':editing?'Save campus data':'Create account'}</button>
     </form></Wrap>;
 }

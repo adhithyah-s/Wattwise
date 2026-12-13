@@ -28,7 +28,8 @@ MAX_ROWS = 5000
 def devices():
     path = os.getenv("WATTWISE_DEVICES_FILE", str(ROOT / "config" / "devices.json"))
     try:
-        return {d["device_id"]: d for d in json.loads(open(path, encoding="utf-8").read())["devices"] if d.get("active", True)}
+        with open(path, encoding="utf-8") as stream:
+            return {d["device_id"]: d for d in json.load(stream)["devices"] if d.get("active", True)}
     except FileNotFoundError:
         return {}
 

@@ -1,12 +1,26 @@
-# WattWise · Campus energy operations (admin prototype, v2)
+# WattWise · Campus energy operations
 
-Round 2 prototype for Code Red 2026 PS-09, "Sustainable Smart Campus Operations". WattWise is an admin-only operations tool with three working deliverables:
+Round 2 prototype for Code Red 2026 PS-09, "Sustainable Smart Campus Operations". Use **Create account** for an analyst workspace with your own rooms and readings. Use **Login** with the demo credentials to explore the simulated campus.
+
+## Analyst accounts
+
+- Add an email, password, campus name and rooms. Save the recovery code displayed on signup. The campus editor asks for your password again after ten minutes.
+- Choose timetable estimates, a room sensor or a readings CSV for occupancy. You can also enter a count manually. A measured count stays current for 30 minutes. A room with no timetable needs a measured count to identify waste.
+- To connect a device, issue a key for that room. Send JSON to `POST /api/campus/readings` with the `X-Device-Key` header. Use `interval_end` with an explicit time zone and one or both of `occupants` and `kw`. Average power must cover a completed quarter-hour. Count-only samples can arrive independently.
+- Weather is optional. Supply campus latitude and longitude, fetch weather and save, or enter a one-time temperature. The server requests current conditions and hourly temperatures from Open-Meteo. No weather key is required from the analyst. Saved locations refresh on use, with a 15-minute cache and shorter retries after a failure.
+- Forecasts use each room’s meter history, timetable and calendar. Weather appears separately. The LightGBM model needs 192 readings per room. A complete 96-slot weekly comparison can provide a fallback. The forecast starts after the latest power reading. Recording a switch-off tracks subsequent meter changes and does not directly control equipment.
+
+See the [QA report](docs/CAMPUS_QA_2026-12-13.md) for two CSV fixtures and expected totals.
+
+## Demo campus
+
+The demo has three main views.
 
 1. **Forecasting**: a next-day forecast of 96 fifteen-minute intervals per room from per-room LightGBM models, compared with a same-room, same-time weekly baseline and held-out MAE, with TreeSHAP explanations and predicted waste windows.
 2. **Optimization**: an enumerated planner compares *keep running*, *defer 15 min* and *shut down now* over one horizon. Occupied rooms and essential equipment are protected. Admin approval is revalidated on the server.
 3. **Dashboard**: current demand, energy today, estimated and measured savings, waste flags with evidence, room drill-down, upcoming classes, calendar events and the charts.
 
-BMS Institute of Technology & Management (BMSIT&M) is the sample college. The timetable and calendar records come from the college's published PDFs and include their source links. **Meter readings, occupancy, weather, equipment telemetry and savings are simulated**, and the UI labels them "Simulated".
+BMS Institute of Technology & Management (BMSIT&M) is the sample college. The timetable and calendar records come from the college's published PDFs and include their source links. The demo simulates meter readings, occupancy, forecast weather inputs, equipment telemetry and savings. The current weather card uses Open-Meteo.
 
 ## Run
 
@@ -44,12 +58,12 @@ Set `WATTWISE_ADMINS_FILE` to use a different account file. Other settings are `
 How the login works:
 - A Campus ID is accepted only together with the right password, and only for the Campus Facilities Administrator role. Student and unknown IDs get the same generic error. There are no student accounts or student pages.
 - Sessions live on the server. The cookie is HttpOnly and SameSite=Strict. Sessions expire after 30 minutes idle or 8 hours in total. Logging out deletes the session.
-- Every `/api` endpoint except login and logout needs a valid admin session. Without one, the API returns 401 with no campus data. Approvals, reject, reset, advance and occupancy also require the per-session CSRF token. Five failed logins in 15 minutes lock that Campus ID for 15 minutes. The API docs and schema are disabled.
+- Demo campus data requires an admin login. Signup, recovery and the weather preview are available before login. Analyst workspaces use separate accounts. Approvals, reject, reset, advance and occupancy also require the per-session CSRF token. Five failed logins in 15 minutes lock that Campus ID for 15 minutes. The API docs and schema are disabled.
 - The login is a prototype. It is not connected to BMSIT&M's identity system.
 
 ## Judge walkthrough
 
-1. **Welcome**: shows only "Login with Campus ID". **Admin Login**: sign in with the demo account.
+1. Choose **Login** on the welcome page and sign in with the displayed demo account.
 2. **Dashboard**: click **Reset** in the simulation bar. The clock reads 12:00 IST, Thu 10 Dec 2026. Look at demand (kW), energy today (kWh), the actual vs forecast line, room energy bars, the energy-share doughnut, the equipment stacked bars, room status, upcoming verified classes and calendar events.
 3. **Timetable and calendar evidence**: Dashboard → *Class timetable* (filter by department, semester, section, room, weekday or date; each row links to its PDF page) and *Academic calendar* (month and year views).
 4. **Forecasting**: issue time, model version, training and evaluation weeks, MAE vs baseline, input contributions, calendar assumptions for the target day, and predicted waste per room.
@@ -84,7 +98,7 @@ The backend generates seven weeks of reproducible simulated readings before the 
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-29 tests cover:
+The regression suite covers analyst signup, occupancy, device readings, forecast coverage, weather, conflicting updates and the following demo features.
 - unauthenticated reads and actions, forged cookies, CSRF, session expiry, logout and throttling;
 - student, unknown and Campus-ID-only logins;
 - the 96-interval forecast and its explanations;

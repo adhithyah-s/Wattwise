@@ -13,18 +13,26 @@ function useClock(timezone) {
   return {
     time: iso => iso ? new Date(iso).toLocaleTimeString('en-GB', {timeZone: timezone, hour: '2-digit', minute: '2-digit'}) : '–',
     stamp: iso => iso ? new Date(iso).toLocaleString('en-GB', {timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '–',
-    date: iso => iso ? new Date(iso + (iso.length === 10 ? 'T00:00:00' : '')).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'}) : '–',
+    date: iso => iso ? new Date(iso).toLocaleDateString('en-GB', {timeZone: iso.length === 10 ? 'UTC' : timezone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'}) : '–',
   };
 }
 
 export function AnalystWorkspace({admin, path, signOut}) {
   const [data, setData] = useState(null), [error, setError] = useState('');
-  const refresh = async () => { const next = await request('/account/workspace'); setData(next); setError(''); };
+  const generation = React.useRef(0);
+  const refresh = async () => {
+    const current = ++generation.current;
+    const next = await request('/account/workspace');
+    if (current === generation.current) { setData(next); setError(''); }
+  };
   useEffect(() => {
     let active = true, timer;
     async function poll() {
-      try { const next = await request('/account/workspace'); if (active) { setData(next); setError(''); } }
-      catch (e) { if (active) setError(e.message); }
+      const current = ++generation.current;
+      try {
+        const next = await request('/account/workspace');
+        if (active && current === generation.current) { setData(next); setError(''); }
+      } catch (e) { if (active && current === generation.current) setError(e.message); }
       finally { if (active && path !== '/setup') timer = setTimeout(poll, 30000); }
     }
     poll();
@@ -46,7 +54,7 @@ export function AnalystWorkspace({admin, path, signOut}) {
       <main className="page">
         {error && <p role="alert" className="message bad">Could not refresh. Showing the last loaded data. {error}</p>}
         <div className="page-head"><div><p className="eyebrow">{data.setup.campus}</p>
-          <h1>{{dashboard: 'Campus dashboard', forecasting: 'Next 24 hours', optimization: 'Waste and actions'}[page]}</h1></div>
+          <h1>{{dashboard: 'Campus dashboard', forecasting: '24-hour forecast', optimization: 'Waste and actions'}[page]}</h1></div>
           <p className="small muted">{data.setup.timezone} · <a href="#/setup">Edit campus data</a></p></div>
         {page === 'forecasting' ? <Forecast d={data}/> : page === 'optimization' ? <Optimize d={data} refresh={refresh}/> : <Dashboard d={data} refresh={refresh}/>}
       </main>}
@@ -69,17 +77,17 @@ function Dashboard({d, refresh}) {
   return <>
     <GettingStarted items={d.checklist}/>
     <div className="stats">
-      <div className="stat"><span className="stat-label">Rooms wasting power now</span>
+      <div className="stat"><span className="stat-label">Open waste flags</span>
         <span className="stat-value">{wasting}</span><span className="stat-note">{wasting ? <a href="#/optimization">See what to switch off →</a> : 'Nothing to act on right now'}</span></div>
-      <div className="stat"><span className="stat-label">Energy recorded</span><span className="stat-value">{fmt(d.kwh, 1)}<small> kWh</small></span>
-        <span className="stat-note">{d.history.first ? c.date(d.history.first.slice(0, 10)) + ' to ' + c.date(d.history.last.slice(0, 10)) : 'No readings yet'}</span></div>
+      <div className="stat"><span className="stat-label">Energy recorded</span><span className="stat-value">{fmt(d.kwh, 3)}<small> kWh</small></span>
+        <span className="stat-note">{d.history.first ? c.date(d.history.first) + ' to ' + c.date(d.history.last) : 'No readings yet'}</span></div>
       <div className="stat"><span className="stat-label">Estimated cost</span><span className="stat-value">{inr(d.cost)}</span><span className="stat-note">at ₹{d.setup.tariff}/kWh</span></div>
       <div className="stat"><span className="stat-label">Estimated emissions</span><span className="stat-value">{co2(d.co2)}</span><span className="stat-note">at {d.setup.emissions} kg CO₂/kWh</span></div>
     </div>
     <RoomsNow d={d} refresh={refresh}/>
     <section className="card"><h2>Campus weather</h2>{d.current_weather ? <><WeatherSummary value={d.current_weather} timezone={d.setup.timezone}/>
       <p className="small muted">{d.current_weather.source === 'Manual' ? 'Manual reading. Set the campus location in Edit campus data for automatic updates.' :
-        d.weather_failed ? 'Weather refresh unavailable. Showing the last available reading.' : 'Live weather, refreshed every 15 minutes.'}</p></> :
+        d.weather_failed ? 'Weather refresh unavailable. Showing the last available reading.' : 'Open-Meteo updates about every 15 minutes while you use the dashboard.'}</p></> :
       <p><a href="#/setup">Set your campus location</a> to see live weather here.</p>}</section>
     <SignalTable rows={d.signals.map(s => ({...s, room: (d.rooms_now.find(r => r.room === s.room) || {}).name || s.room}))} timezone={d.setup.timezone}/>
     <DeviceConnections rooms={d.tables.rooms} devices={d.devices} refresh={refresh} open={d.setup.occupancy_mode === 'sensor' && !d.devices.length}/>
@@ -100,11 +108,11 @@ function RoomsNow({d, refresh}) {
       setEntry(x => ({...x, [room]: {}})); setMessage(m => ({...m, [room]: 'Saved.'})); await refresh();
     } catch (err) { setMessage(m => ({...m, [room]: err.message})); } finally { setBusy(''); }
   }
-  const note = {timetable: 'People counts come from your class schedule: full during a class, empty otherwise and on holidays. A sensor reading or a count you type here replaces the estimate for 30 minutes.',
-    sensor: 'People counts come from room sensors. Connect one below, or type a count here.',
+  const note = {timetable: 'For rooms with a timetable, counts default to capacity during class and zero outside class or on holidays. A measured count takes priority for 30 minutes.',
+    sensor: 'Connect a counter below or type a count here. Sensors should send counts at least every 30 minutes, even if unchanged.',
     csv: 'People counts come from your uploaded readings. You can also type a count here.'}[d.setup.occupancy_mode];
   return <section className="card" id="rooms-now"><div className="card-head"><h2>Rooms right now</h2><a className="small" href="#/setup">Change the occupancy source</a></div>
-    <p className="small muted">{note} Power counts as current for 30 minutes after its reading.</p>
+    <p className="small muted">{note} Readings stay current for 30 minutes. Enter average power for the last completed 15-minute interval.</p>
     <div className="scroll"><table className="rooms-now"><thead><tr><th>Room</th><th>Status</th><th>Power now</th><th>People now</th><th>Class now?</th><th>Set count now</th></tr></thead>
       <tbody>{d.rooms_now.map(r => {
         const e = entry[r.room] || {};
@@ -144,7 +152,7 @@ function CampusData({d}) {
       rows={d.rooms_now.map(r => [r.name, r.type, r.capacity, fmt(r.idle_kw, 2) + ' kW'])}/>],
     ['Equipment', (d.tables.equipment || []).length, <Table head={['Room', 'Item', 'Power', 'Can switch off', 'Always on']} empty="No equipment listed. Add it under Edit campus data so WattWise can suggest what to switch off."
       rows={(d.tables.equipment || []).map(e => [name(e.room), e.equipment, fmt(Number(e.current_kw), 2) + ' kW', yes(e.shutdown_permitted), yes(e.essential)])}/>],
-    ['Class schedule', (d.tables.timetable || []).length, <Table head={['Room', 'Days', 'Hours', 'Class']} empty="No schedule yet. Without one, rooms are never flagged as out-of-hours."
+    ['Class schedule', (d.tables.timetable || []).length, <Table head={['Room', 'Days', 'Hours', 'Class']} empty="Without a schedule, a measured count of zero is needed to flag an empty room."
       rows={Object.values(groups).map(g => [name(g.room), g.days.join(' '), g.start + '–' + g.end, g.subject || 'Class'])}/>],
     ['Holidays and calendar', (d.tables.calendar || []).length, <Table head={['Date', 'Event', 'Type']} empty="No holidays listed."
       rows={(d.tables.calendar || []).slice().sort((a, b) => a.date.localeCompare(b.date)).map(e => [c.date(e.date), e.event, e.type])}/>],
@@ -160,29 +168,36 @@ function CampusData({d}) {
 
 function Forecast({d}) {
   const c = useClock(d.setup.timezone);
-  const total = d.forecast_rooms.reduce((a, r) => a + r.kwh, 0);
+  const totals = d.forecast_totals;
   const modelled = d.forecast_rooms.filter(r => r.method === 'LightGBM');
-  if (!d.forecast_series.length) return <section className="card"><h2>The forecast needs two days of readings</h2>
-    <p>WattWise trains a forecasting model for each room from its own readings. It needs about two days of 15-minute readings per room. You have {fmt(d.history.days, 1)} days so far{d.history.first ? ' (from ' + c.date(d.history.first.slice(0, 10)) + ')' : ''}.</p>
-    <p className="small muted">Upload older readings as a CSV under <a href="#/setup">Campus data</a>, or keep your room keys sending readings. The forecast appears automatically.</p></section>;
-  const better = modelled.filter(r => r.mae_baseline != null && r.mae_model < r.mae_baseline).length;
+  const covered = d.forecast_rooms.filter(r => r.slots === 96);
+  const partial = covered.length < d.forecast_rooms.length;
+  const weekly = covered.length - modelled.length;
+  if (!d.forecast_series.length) return <section className="card"><h2>More meter readings needed</h2>
+    <p>Each room needs 192 quarter-hour power readings (two full days) for a model. A complete set of matching intervals from last week can provide a baseline sooner.</p>
+    <p>Upload older readings under <a href="#/setup">Campus data</a> or connect your meters. The forecast appears automatically.</p></section>;
+  const start = d.history.last;
+  const series = [{key: 'model', label: partial ? 'Forecast (covered rooms)' : 'Forecast (all rooms)', color: '#257de0'}];
+  if (modelled.length && d.forecast_series.some(p => p.baseline != null))
+    series.push({key: 'baseline', label: 'Same time last week', color: '#f47230', dash: true});
   return <>
+    {partial && <p role="status" className="message">This forecast covers {covered.length} of {d.forecast_rooms.length} rooms. Totals exclude rooms without enough readings.</p>}
     <div className="stats">
-      <div className="stat"><span className="stat-label">Forecast energy, next 24 h</span><span className="stat-value">{fmt(total, 1)}<small> kWh</small></span><span className="stat-note">{inr(total * d.setup.tariff)} · {co2(total * d.setup.emissions)}</span></div>
-      <div className="stat"><span className="stat-label">Starts after</span><span className="stat-value">{c.time(d.forecast_series[0] && new Date(Date.parse(d.forecast_series[0].time) - 900000).toISOString())}</span><span className="stat-note">your latest reading</span></div>
-      <div className="stat"><span className="stat-label">Method</span><span className="stat-value small-value">{modelled.length ? 'LightGBM per room' : 'Weekly baseline'}</span>
-        <span className="stat-note">{modelled.length ? `${modelled.length} of ${d.forecast_rooms.length} rooms modelled${better ? `, beats the baseline in ${better}` : ''}` : 'same room, same time, one week earlier'}</span></div>
+      <div className="stat"><span className="stat-label">Forecast energy, 24 h</span><span className="stat-value">{fmt(totals.kwh, 2)}<small> kWh</small></span><span className="stat-note">{inr(totals.cost_inr)} · {co2(totals.co2_kg)}</span></div>
+      <div className="stat"><span className="stat-label">Starts after</span><span className="stat-value">{c.time(start)}</span><span className="stat-note">{c.date(start)} · latest reading</span></div>
+      <div className="stat"><span className="stat-label">Method</span><span className="stat-value small-value">{modelled.length ? (weekly ? 'Mixed' : 'LightGBM') : 'Weekly baseline'}</span>
+        <span className="stat-note">{modelled.length} modelled · {weekly} using last week</span></div>
     </div>
-    <section className="card"><h2>Campus demand forecast</h2>
-      <LineChart points={d.forecast_series} unit="kW" label="Forecast campus demand for the next 24 hours"
-        series={[{key: 'model', label: 'Forecast (all rooms)', color: '#257de0'}, {key: 'baseline', label: 'Same time last week', color: '#f47230', dash: true}]}/>
-      <p className="small muted">Hover the chart to see each 15-minute slot. The model uses time of day, weekday, your class schedule, holidays and the room’s readings a day and a week earlier.</p></section>
+    <section className="card"><h2>{partial ? 'Demand for covered rooms' : 'Campus demand forecast'}</h2>
+      <LineChart points={d.forecast_series} unit="kW" label="Demand for the 24 hours after the latest reading" clock={c} series={series}/>
+      {Date.parse(start) + 86400000 <= Date.now() && <p role="status">This forecast period has ended. Add recent readings to forecast a later period.</p>}
+      <p className="small muted">Each point is a 15-minute interval in {d.setup.timezone}. LightGBM uses the calendar, timetable and past room demand. Outdoor weather is shown separately on the dashboard.</p></section>
     <section className="card"><h2>By room</h2>
       <Table head={['Room', 'Method', 'Forecast energy', 'Cost', 'Peak', 'Error (MAE) model / baseline']} empty=""
-        rows={d.forecast_rooms.map(r => [r.name, r.method || 'Needs two days of readings', fmt(r.kwh, 2) + ' kWh', inr(r.cost_inr),
+        rows={d.forecast_rooms.map(r => [r.name, r.method || 'Needs more readings', r.kwh == null ? '—' : fmt(r.kwh, 2) + ' kWh', r.cost_inr == null ? '—' : inr(r.cost_inr),
           r.peak_kw == null ? '—' : fmt(r.peak_kw, 2) + ' kW at ' + c.time(r.peak_time),
           r.mae_model == null ? '—' : fmt(r.mae_model, 2) + ' / ' + (r.mae_baseline == null ? '—' : fmt(r.mae_baseline, 2)) + ' kW'])}/>
-      <p className="small muted">Error is measured on your most recent readings, which the check model did not see. Lower is better; it tells you how far off a typical 15-minute forecast is.</p></section>
+      <p className="small muted">Mean absolute error (MAE) uses recent readings held out of training. The comparison uses demand at the same time one week earlier, or one day earlier if the weekly reading is missing.</p></section>
   </>;
 }
 
@@ -206,12 +221,12 @@ function Optimize({d, refresh}) {
       <div className="stat"><span className="stat-label">Waste in the last 7 days</span><span className="stat-value">{fmt(weekTotal, 1)}<small> kWh</small></span><span className="stat-note">{inr(weekTotal * d.setup.tariff)}</span></div>
     </div>
     {d.flags.length ? d.flags.map(f => <section key={f.room} className="card flag-card">
-      <div className="card-head"><h2>{f.name} is empty but using power</h2>
+      <div className="card-head"><h2>{f.name} · {f.action ? 'Reviewed reading' : f.occupancy_source === 'Timetable estimate' ? 'Estimated empty' : 'Zero people reported'}</h2>
         {f.action ? <span className="status good">{f.action.decision === 'dismissed' ? 'Marked not waste' : 'Switch-off recorded'}</span> : <span className="status warn">Act now</span>}</div>
       <p className="lede-sm"><b>{fmt(f.kw, 2)} kW</b> at {c.time(f.interval_end)}, against an idle level of {fmt(f.idle_kw, 2)} kW. That extra {fmt(f.excess_kw, 2)} kW costs about <b>{inr(f.hourly_inr)} every hour</b>.</p>
-      {f.switch_off.length ? <p>Suggested: switch off {f.switch_off.map(s => s.equipment + ' (' + fmt(s.kw, 2) + ' kW)').join(', ')}. Always-on equipment stays on.</p> :
-        <p className="small muted">List this room’s equipment under Campus data to get a switch-off suggestion.</p>}
-      <p className="small muted">Why: no class is scheduled now{d.rooms_now.find(r => r.room === f.room)?.has_schedule ? '' : ' (this room has no schedule)'}, the room is empty ({f.occupancy_source}), and power is more than 0.15 kW above idle. Last 15 minutes alone: {fmt(f.potential_kwh, 2)} kWh, {inr(f.potential_inr)}, {co2(f.potential_co2_kg)}.</p>
+      {!f.action && (f.switch_off.length ? <p>Check the room and confirm what is running before switching off {f.switch_off.map(s => s.equipment + ' (' + fmt(s.kw, 2) + ' kW)').join(', ')}. Always-on equipment stays on.</p> :
+        <p className="small muted">No switchable equipment is listed for this room. Check the inventory under Campus data.</p>)}
+      <p className="small muted">No class is scheduled now{d.rooms_now.find(r => r.room === f.room)?.has_schedule ? '' : ' (this room has no schedule)'}. Occupancy source · {f.occupancy_source}. Estimated excess in the recorded interval · {fmt(f.potential_kwh, 2)} kWh, {inr(f.potential_inr)}, {co2(f.potential_co2_kg)}.</p>
       {f.action ? <p className="small">Recorded at {c.time(f.action.decided)}. {f.action.decision === 'switched_off' ? 'Savings are measured from the next readings until ' + c.time(f.action.until) + '.' : ''}</p> :
         <div className="flag-actions"><button className="primary" disabled={!!busy} onClick={() => decide(f, 'switched_off')}>{busy === f.room ? 'Saving…' : 'I switched it off'}</button>
           <button disabled={!!busy} onClick={() => decide(f, 'dismissed')}>Not waste (keep it on)</button>
@@ -223,9 +238,9 @@ function Optimize({d, refresh}) {
       <Table head={['Recorded', 'Room', 'Decision', 'Equipment', 'Measured saving', 'Status']} empty="Nothing recorded yet. When a room is flagged, switch the equipment off and press “I switched it off”."
         rows={d.actions.map(a => [c.stamp(a.decided), a.name, a.decision === 'switched_off' ? 'Switched off' : 'Not waste', a.equipment.join(', ') || '—',
           a.decision === 'switched_off' ? fmt(a.measured_kwh, 2) + ' kWh · ' + inr(a.measured_inr) : '—', a.status])}/>
-      <p className="small muted">Measured saving = power when the switch-off was recorded minus the metered power in each following 15-minute reading, until the next class or for 4 hours.</p></section>
+      <p className="small muted">Savings use the drop from pre-action power in each following 15-minute reading. Measurement stops at the next class, another switch-off in that room or four hours, whichever comes first.</p></section>
     <section className="card"><div className="card-head"><h2>Waste in the last 7 days</h2><span className="muted small">{fmt(weekTotal, 1)} kWh · {inr(weekTotal * d.setup.tariff)} · {co2(weekTotal * d.setup.emissions)}</span></div>
-      <p className="small muted">Every recorded 15-minute interval when a room was empty, outside its schedule or on a holiday, and above its idle power.</p>
+      <p className="small muted">Includes intervals more than 0.15 kW above idle outside scheduled use with zero reported or estimated occupants. Excludes intervals marked as not waste.</p>
       {week.length ? <>
         <BarChart unit="kWh" height={200} label="Wasted energy per room in the last 7 days" rows={week.map(w => ({label: w.name, values: {kwh: w.kwh}}))}
           series={[{key: 'kwh', label: 'Wasted energy', color: '#ec4647'}]}/>

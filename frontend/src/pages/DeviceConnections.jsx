@@ -27,7 +27,7 @@ export function DeviceConnections({rooms,devices,refresh,open}) {
     } catch(e){setError(e.message);} finally {setBusy(false);}
   }
   const end=new Date(Math.floor(Date.now()/900000)*900000).toISOString();
-  return <details className="card" open={open}><summary>Connect a room meter or occupancy counter</summary>
+  return <details className="card" open={open || !!token}><summary>Connect a room meter or occupancy counter</summary>
     <p>Choose a room and give its key to the device or meter gateway that sends readings.</p>
     <label>Room <select disabled={busy} value={selected} onChange={e=>{setRoom(e.target.value);setToken('');setError('');}}>
       {rooms.map(r=><option key={r.room} value={r.room}>{r.name} ({r.room})</option>)}</select></label>{' '}
@@ -35,7 +35,7 @@ export function DeviceConnections({rooms,devices,refresh,open}) {
     {token && <p>Copy this key now. <code>{token}</code> <button onClick={()=>setToken('')}>Hide key</button></p>}
     {error && <p role="alert">{error}</p>}
     <p>Send JSON to <code>POST {location.origin}/api/campus/readings</code> with the <code>X-Device-Key</code> header.
-    A physical device needs a reachable server address. Use average kW for a completed 15-minute interval. Occupancy can be sent separately whenever the count changes.</p>
+    A physical device needs a reachable server address. Use average kW for a completed 15-minute interval. Send occupancy whenever the count changes and at least every 30 minutes to keep it current. A count-only reading can use the actual timestamp.</p>
     <pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify({interval_end:end,kw:2.4,occupants:0},null,2)}</pre>
   </details>;
 }

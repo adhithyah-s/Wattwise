@@ -10,6 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend.app import forecasting
+from backend.app.auth import ADMIN_ROLE, hash_password
 from backend.app.main import reset
 from backend.app.storage import SCHEMA
 from backend.app.portable_model import Forest
@@ -32,8 +33,11 @@ def main():
     for source in (ROOT / "backend/app").glob("*.py"):
         shutil.copy2(source, app_dir / source.name)
     shutil.copytree(ROOT / "scenarios", DEST / "scenarios", dirs_exist_ok=True)
-    # Admin accounts are not bundled: set WATTWISE_ADMINS_FILE on the host to a file created with
-    # `python -m backend.app.auth`.
+    # Generate only the fictional account advertised on the public login page.
+    demo = {"campus_id": "BMSIT-DEMO-ADMIN-01", "name": "Ananya Rao", "role": ADMIN_ROLE,
+            "password_hash": hash_password("WattWise-Demo-2026")}
+    (DEST / "config").mkdir(exist_ok=True)
+    (DEST / "config/admins.json").write_text(json.dumps({"admins": [demo]}), encoding="utf-8")
     shutil.copytree(ROOT / "frontend/dist", DEST / "public", dirs_exist_ok=True)
     models, metrics = forecasting.train()
     trees = {key: [export_tree(tree["tree_structure"]) for tree in model.dump_model()["tree_info"]]
@@ -60,11 +64,15 @@ def main():
     finally:
         db.close()
     (DEST / "api").mkdir(exist_ok=True)
-    (DEST / "api/index.py").write_text('import os\nos.environ["WATTWISE_HOSTED"] = "1"\nfrom backend.app.main import app\n', encoding="utf-8")
+    (DEST / "api/index.py").write_text(
+        'import ctypes\nimport os\nfrom pathlib import Path\n'
+        'ctypes.CDLL(str(Path(__file__).resolve().parents[1] / "backend/libgomp.so.1"))\n'
+        'os.environ["WATTWISE_HOSTED"] = "1"\nfrom backend.app.main import app\n', encoding="utf-8")
     (DEST / ".python-version").write_text("3.13\n", encoding="utf-8")
-    (DEST / "requirements.txt").write_text("fastapi==0.162.0\nhttpx==0.28.1\nuvicorn==0.54.0\n", encoding="utf-8")
+    shutil.copy2(ROOT / "requirements.txt", DEST / "requirements.txt")
     config = {
         "framework": None, "outputDirectory": "public", "regions": ["iad1"],
+        "buildCommand": "cp /usr/lib64/libgomp.so.1 backend/libgomp.so.1",
         "functions": {"api/index.py": {"includeFiles": "{backend/**,scenarios/**,config/**}", "maxDuration": 60}},
         "rewrites": [{"source": "/api/:path*", "destination": "/api/index"}],
         "headers": [{"source": "/((?!assets/).*)", "headers": [{"key": "Cache-Control", "value": "no-store"}]}],
