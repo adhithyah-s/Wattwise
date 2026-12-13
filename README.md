@@ -72,6 +72,16 @@ How the login works:
 7. **Approve**. Estimated savings becomes 4.0 kWh and accumulated savings is 0 kWh. Advance once and accumulated savings is 0.5 kWh at 16:45. Advance seven more times and it reaches 4.0 kWh at 18:30. *Optimization → Action history* traces each interval to the action ID.
 8. **Reset**, advance to 16:30, then click **Returning occupant (Lab A)**. The pending shutdown is blocked and Action history records the reason.
 
+## What v3.1 adds
+
+- **Waste by cause** (*Dashboard → Waste & anomalies*). Load above idle in an empty room over the last 7 days, per room, split into four causes: after the last class, before the first class, scheduled class with the room empty, and weekend or holiday. The split comes from the timetable and calendar.
+- **Anomaly detection.** Forecast-residual detection over the last 24 hours. An interval is flagged when the metered load is outside both the room's 80% band and ±3 × its held-out RMSE. Anomalies are labelled above forecast during class, above forecast with no class, or below forecast (a possible meter fault or outage).
+- **Campus heatmap.** Average kW per room and hour of day over the last 7 days.
+- **Work orders.** Drafted from fixed templates, without an LLM: one per pending or executed action, and one per room with recurring waste, each with a suggested fix for its main cause. Nothing is sent.
+- **Brick Schema export** (`GET /api/brick`, JSON-LD). Rooms, meters, occupancy counters and equipment, with the essential and permission flags that make up the exclusion list.
+- **Calibrated intervals.** Split-conformal calibration (CQR) on the week before the held-out week widens each room's 80% band. Held-out coverage moves from 70–78% to 75–84%.
+- **Next-24-hour campus peak** on the Forecasting page, with an 80% range from campus-total errors in the held-out week and the kVA value.
+
 ## What v3.0 adds
 
 - **Ablation on the Forecasting page.** The same LightGBM setup is retrained without the timetable and academic calendar. On the held-out week, campus MAE rises from 0.46 to 0.66 kW (about 44% worse) and CV-RMSE from 10.5% to 18.6%. The data is simulated from that timetable, so this shows that the pipeline uses the schedule, not real-world accuracy.

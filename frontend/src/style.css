@@ -359,3 +359,6 @@ code.key { word-break: break-all; }
 .whatif-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 20px;margin-bottom:12px}
 .slider{display:flex;flex-direction:column;gap:6px;font-size:.92rem}
 .slider input[type=range]{width:100%}
+
+.heatmap td,.heatmap th{padding:4px 2px;text-align:center;font-size:.72rem;min-width:30px}
+.heatmap td:first-child,.heatmap th:first-child{text-align:left;white-space:nowrap;padding-right:8px;font-size:.85rem}

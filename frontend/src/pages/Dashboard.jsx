@@ -7,8 +7,9 @@ import Timetable from './Timetable';
 import Calendar from './Calendar';
 import Room from './Room';
 import DataQuality from './DataQuality';
+import Insights from './Insights';
 
-const TABS = [['/dashboard', 'Overview'], ['/dashboard/rooms', 'Rooms & equipment'], ['/dashboard/timetable', 'Class timetable'], ['/dashboard/calendar', 'Academic calendar'], ['/dashboard/data', 'Data quality']];
+const TABS = [['/dashboard', 'Overview'], ['/dashboard/insights', 'Waste & anomalies'], ['/dashboard/rooms', 'Rooms & equipment'], ['/dashboard/timetable', 'Class timetable'], ['/dashboard/calendar', 'Academic calendar'], ['/dashboard/data', 'Data quality']];
 
 export default function Dashboard(props) {
   const [, sub, id] = props.path;
@@ -16,7 +17,7 @@ export default function Dashboard(props) {
   return <>
     <div className="page-head"><div><p className="eyebrow">Dashboard</p><h1>{sub === 'room' ? 'Room detail' : TABS.find(t => t[0] === current)?.[1] || 'Overview'}</h1></div>
       <Tabs items={TABS} current={sub === 'room' ? '/dashboard/rooms' : current}/></div>
-    {sub === 'timetable' ? <Timetable {...props}/> : sub === 'data' ? <DataQuality {...props}/> : sub === 'calendar' ? <Calendar {...props}/> :
+    {sub === 'insights' ? <Insights {...props}/> : sub === 'timetable' ? <Timetable {...props}/> : sub === 'data' ? <DataQuality {...props}/> : sub === 'calendar' ? <Calendar {...props}/> :
      sub === 'room' ? <Room id={id} {...props}/> : <Overview rooms={sub === 'rooms'} {...props}/>}
   </>;
 }

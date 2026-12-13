@@ -24,7 +24,7 @@ The evaluation also retrains each room's model without `timetable_scheduled`, `i
 
 ## Known limits and risks
 - **Circularity.** The synthetic load is generated from the same timetable, calendar and temperature functions that the model uses as features. Seeded noise, random "left-on" behaviour and occasional unmodelled spikes are added, but the errors still mostly measure how well the model recovers the generator. Real-world accuracy is unknown until it is evaluated on metered data (via `/api/ingest/readings`) or a public dataset such as Building Data Genome 2.
-- **Interval calibration.** Interval coverage is about 70–78% against a nominal 80%, so the intervals are slightly too narrow. Conformal calibration would fix this.
+- **Interval calibration.** Raw quantile intervals cover about 70–78% against a nominal 80%. Since v3.1, split-conformal calibration on the week before the held-out week widens them. Calibrated coverage is about 75–84%.
 - **Calendar.** Only the B.E. V semester calendar is imported. Other programmes' holidays and exams are not modelled. Semester-end exam dates are not printed in the source.
 - **Rooms.** There are 7 rooms. Four use verified timetables and three are demo scenarios. Equipment ratings are assumptions.
 - **Failure modes.** Unannounced events, such as a guest lecture or a power cut, are not represented. A missing lag (a week-old gap) leaves the model running on calendar and timetable alone.

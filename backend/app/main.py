@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import actions, auth, college, config, forecasting, ingestion, planner
+from . import actions, auth, college, config, forecasting, ingestion, insights, planner
 from .agent import explain
 from .live import weather, weather_worker
 from .accounts import router as accounts_router
@@ -419,8 +419,15 @@ def forecast_view(room: str = "all", admin=Admin):
                           "waste": {**forecasting.predicted_waste(ROOMS[key], series),
                                     "impact": config.impact(forecasting.predicted_waste(ROOMS[key], series)["kwh"])},
                           "mae": evaluation["rooms"][key]})
+        totals = [sum(issued[k][i]["kw"] for k in ROOMS) for i in range(len(issued[keys[0]]))]
+        peak_i = max(range(len(totals)), key=totals.__getitem__)
+        band = evaluation.get("campus_residual") or {"q10_kw": 0.0, "q90_kw": 0.0}
+        peak = {"kw": round(totals[peak_i], 2), "time": issued[keys[0]][peak_i]["time"],
+                "lo_kw": round(max(0, totals[peak_i] + band["q10_kw"]), 2), "hi_kw": round(totals[peak_i] + band["q90_kw"], 2),
+                "kva": round(totals[peak_i] / config.POWER_FACTOR, 2),
+                "method": "Campus total of the room forecasts. Range = 10th to 90th percentile of campus-total errors in the held-out week."}
         temps = [forecast_temperature(datetime.fromisoformat(p["time"]) - STEP) for p in issued[keys[0]]]
-        return {"run": run, "issued": iso(now), "model": forecasting.VERSION, "evaluation": evaluation,
+        return {"run": run, "issued": iso(now), "model": forecasting.VERSION, "evaluation": evaluation, "peak": peak,
                 "horizon": {"from": issued[keys[0]][0]["time"], "to": issued[keys[0]][-1]["time"], "intervals": len(issued[keys[0]])},
                 "room": room, "series": campus_series(db, run, now, keys), "rooms": rooms,
                 "per_room": {k: issued[k] for k in keys},
@@ -513,6 +520,30 @@ def what_if(room: str = "lab-a", p_return: Optional[float] = Query(None, ge=0, l
                            "teaching_days_per_year": days},
                 "demand": demand, "sources": config.SOURCES,
                 "note": "What-if only: nothing is saved and no equipment changes. Meter data and savings are simulated."}
+
+
+_INSIGHTS = {}
+
+
+@app.get("/api/insights")
+def insights_view(admin=Admin):
+    with transaction() as db:
+        row = active(db)
+        run, now = row["id"], datetime.fromisoformat(row["clock"])
+        key = (run, iso(now), db.execute("SELECT COUNT(*) FROM events WHERE run=?", (run,)).fetchone()[0])
+        if key not in _INSIGHTS:
+            _INSIGHTS.clear()
+            _INSIGHTS[key] = {"run": run, "clock": iso(now), "waste": insights.waste_by_cause(db, run, now),
+                              "anomalies": insights.anomalies(db, run, now), "heatmap": insights.heatmap(db, run, now),
+                              "work_orders": insights.work_orders(db, run, now)}
+        return _INSIGHTS[key]
+
+
+@app.get("/api/brick")
+def brick(admin=Admin):
+    """The demo campus as a Brick Schema model (JSON-LD)."""
+    return JSONResponse(insights.brick_model(), media_type="application/ld+json",
+                        headers={"Content-Disposition": "attachment; filename=wattwise-brick.jsonld"})
 
 
 def peak_demand(issued, tariff):

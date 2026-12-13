@@ -129,23 +129,37 @@ def _train():
         models[key] = model
         held = folds[-1]
         lo, hi = (q.predict(x[cutoff:], num_threads=1) for q in quantile_models()[key]) if quantile_models() else (None, None)
-        coverage = float(np.mean((y[cutoff:] >= lo) & (y[cutoff:] <= hi))) if lo is not None else None
+        raw_coverage = float(np.mean((y[cutoff:] >= lo) & (y[cutoff:] <= hi))) if lo is not None else None
+        # Split-conformal calibration (CQR): quantile models trained on the weeks before the calibration week,
+        # scored on that week, give the widening q that makes the band reach 80% on unseen data.
+        cal = cutoff - week
+        cal_lo, cal_hi = (lgb.train({**PARAMS, "objective": "quantile", "alpha": a}, lgb.Dataset(x[:cal], label=y[:cal]),
+                                    num_boost_round=ROUNDS).predict(x[cal:cutoff], num_threads=1) for a in (0.1, 0.9))
+        scores = np.maximum(cal_lo - y[cal:cutoff], y[cal:cutoff] - cal_hi)
+        level = min(1.0, np.ceil((len(scores) + 1) * 0.8) / len(scores))
+        conformal_q = max(0.0, float(np.quantile(scores, level)))
+        coverage = (float(np.mean((y[cutoff:] >= lo - conformal_q) & (y[cutoff:] <= hi + conformal_q)))
+                    if lo is not None else None)
         rooms[key] = {"baseline_mae_kw": held["baseline"]["mae_kw"], "model_mae_kw": held["model"]["mae_kw"],
                       "model_rmse_kw": held["model"]["rmse_kw"], "baseline_rmse_kw": held["baseline"]["rmse_kw"],
                       "model_cv_rmse": held["model"]["cv_rmse"], "baseline_cv_rmse": held["baseline"]["cv_rmse"],
                       "model_smape": held["model"]["smape"], "baseline_smape": held["baseline"]["smape"],
-                      "interval_coverage_80": coverage, "train_rows": cutoff, "test_rows": len(y) - cutoff,
+                      "interval_coverage_80": coverage, "interval_coverage_80_uncalibrated": raw_coverage,
+                      "conformal_q_kw": conformal_q, "train_rows": cutoff, "test_rows": len(y) - cutoff,
                       "folds": folds,
                       "cv_mean": {"model_mae_kw": float(np.mean([f["model"]["mae_kw"] for f in folds])),
                                   "baseline_mae_kw": float(np.mean([f["baseline"]["mae_kw"] for f in folds]))}}
     split = MIDNIGHT - WEEK
     ablation = _ablation(np, lgb)
+    last = campus[1]
+    residual = last["actual"] - last["model"]
+    campus_residual = {"q10_kw": float(np.quantile(residual, 0.1)), "q90_kw": float(np.quantile(residual, 0.9))}
     campus_folds = [{"fold": FOLDS - k + 1, "model": metrics(v["actual"], v["model"]), "baseline": metrics(v["actual"], v["baseline"])}
                     for k, v in sorted(campus.items(), reverse=True)]
-    return models, {"rooms": rooms, "campus_folds": campus_folds, "ablation": ablation,
+    return models, {"rooms": rooms, "campus_folds": campus_folds, "ablation": ablation, "campus_residual": campus_residual,
                     "train_from": (HISTORY_START + WEEK + STEP).isoformat(), "train_through": split.isoformat(),
                     "test_from": (split + STEP).isoformat(), "test_through": MIDNIGHT.isoformat(), "model": VERSION,
-                    "features": FEATURES, "folds": FOLDS, "interval": "80% (LightGBM quantile models, alpha 0.1 and 0.9)",
+                    "features": FEATURES, "folds": FOLDS, "interval": "80% (LightGBM quantile models, alpha 0.1 and 0.9, widened by split-conformal calibration)",
                     "data_note": ("Evaluated on synthetic data generated from the same timetable, calendar and temperature "
                                   "functions that the model uses as inputs, plus seeded noise and unmodelled behaviour. "
                                   "Errors therefore measure how well the model recovers the generator, not real-world "
@@ -230,7 +244,8 @@ def interval(key, x):
     if not quantiles:
         return None, None
     lo, hi = (q.predict(x, num_threads=1) for q in quantiles[key])
-    return [max(0, v) for v in lo], [max(0, v) for v in hi]
+    q = train()[1]["rooms"][key].get("conformal_q_kw", 0.0)
+    return [max(0, v - q) for v in lo], [max(0, v + q) for v in hi]
 
 
 def save(db, run, now):

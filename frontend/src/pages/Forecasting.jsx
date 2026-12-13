@@ -56,6 +56,7 @@ function Body({d, room}) {
       <Stat label="Horizon" value={d.horizon.intervals} unit="× 15 min" note={stamp(d.horizon.from) + ' → ' + stamp(d.horizon.to)}/>
       <Stat label="Training period" value={dm(ev.train_from) + ' – ' + dm(ev.train_through)} note={ev.train_from.slice(0, 4) + ' · simulated readings'}/>
       <Stat label="Held-out evaluation" value={dm(ev.test_from) + ' – ' + dm(ev.test_through)} note="Final week, never used in training"/>
+      {d.peak && <Stat label="Next-24 h campus peak" value={fmt(d.peak.kw, 1)} unit="kW" note={'80% range ' + fmt(d.peak.lo_kw, 1) + '–' + fmt(d.peak.hi_kw, 1) + ' kW · ' + fmt(d.peak.kva, 1) + ' kVA at ' + time(d.peak.time) + ' IST'}/>}
     </div>
     <Card title="Actual vs forecast vs weekly baseline" aside={<div className="filters"><label>Room<select value={room} onChange={e => { location.hash = e.target.value === 'all' ? '/forecasting' : '/forecasting/' + e.target.value; }}>
       <option value="all">Campus total (all rooms)</option>{d.rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>}>
@@ -70,10 +71,10 @@ function Body({d, room}) {
         <BarChart unit="kW" label="Mean absolute error per room for LightGBM and the weekly baseline"
           rows={d.rooms.map(r => ({label: r.name, values: {model: r.mae.model_mae_kw, base: r.mae.baseline_mae_kw}}))}
           series={[{key: 'model', label: 'LightGBM MAE', color: '#257de0'}, {key: 'base', label: 'Weekly baseline MAE', color: '#f47230'}]}/>
-        <div className="scroll"><table><thead><tr><th>Room</th><th>MAE model / base</th><th>RMSE model / base</th><th>CV-RMSE model / base</th><th>sMAPE model</th><th>80% interval coverage</th><th>3-fold CV MAE model / base</th></tr></thead><tbody>
+        <div className="scroll"><table><thead><tr><th>Room</th><th>MAE model / base</th><th>RMSE model / base</th><th>CV-RMSE model / base</th><th>sMAPE model</th><th>80% interval coverage (calibrated)</th><th>3-fold CV MAE model / base</th></tr></thead><tbody>
           {d.rooms.map(r => <tr key={r.id}><td>{r.name}</td><td>{fmt(r.mae.model_mae_kw, 3)} / {fmt(r.mae.baseline_mae_kw, 3)} kW</td>
             <td>{fmt(r.mae.model_rmse_kw, 3)} / {fmt(r.mae.baseline_rmse_kw, 3)} kW</td><td>{pct(r.mae.model_cv_rmse)} / {pct(r.mae.baseline_cv_rmse)}</td>
-            <td>{pct(r.mae.model_smape)}</td><td>{pct(r.mae.interval_coverage_80)}</td>
+            <td>{pct(r.mae.model_smape)}</td><td>{pct(r.mae.interval_coverage_80)}{r.mae.interval_coverage_80_uncalibrated != null && <small className="muted"> (raw {pct(r.mae.interval_coverage_80_uncalibrated)})</small>}</td>
             <td>{fmt(r.mae.cv_mean.model_mae_kw, 3)} / {fmt(r.mae.cv_mean.baseline_mae_kw, 3)} kW</td></tr>)}</tbody></table></div>
         <h3>Rolling-origin evaluation, campus total</h3>
         <div className="scroll"><table><thead><tr><th>Fold (test week)</th><th>Model MAE</th><th>Baseline MAE</th><th>Model CV-RMSE</th><th>Baseline CV-RMSE</th></tr></thead><tbody>

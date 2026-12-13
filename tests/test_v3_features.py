@@ -89,3 +89,40 @@ class WhatIf(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Insights(Base):
+    def test_insights_require_login(self):
+        self.assertEqual(self.api.get("/api/insights").status_code, 401)
+        self.assertEqual(self.api.get("/api/brick").status_code, 401)
+
+    def test_waste_by_cause_adds_up_and_spares_essential_rooms(self):
+        self.login()
+        w = self.api.get("/api/insights").json()["waste"]
+        for r in w["rooms"]:
+            self.assertAlmostEqual(sum(r["causes"].values()), r["kwh"], delta=0.05)
+        self.assertEqual(next(r for r in w["rooms"] if r["room"] == "server-c")["kwh"], 0)
+        self.assertGreater(w["totals"]["after_hours"]["kwh"], 0)
+
+    def test_anomalies_heatmap_work_orders(self):
+        self.login()
+        d = self.api.get("/api/insights").json()
+        for a in d["anomalies"]["items"]:
+            self.assertGreater(abs(a["actual_kw"] - a["predicted_kw"]), 0)
+        self.assertEqual(len(d["heatmap"]["rows"]), 7)
+        self.assertTrue(all(len(r["kw"]) == 24 for r in d["heatmap"]["rows"]))
+        self.assertTrue(all(w["body"] for w in d["work_orders"]["items"]))
+
+    def test_brick_model(self):
+        self.login()
+        g = self.api.get("/api/brick").json()["@graph"]
+        self.assertTrue(any(n["@type"] == "brick:Server_Room" for n in g))
+        self.assertTrue(any(n.get("wattwise:essential") is True for n in g))
+
+    def test_forecast_peak_and_calibration(self):
+        self.login()
+        f = self.api.get("/api/forecasting", params={"room": "lab-a"}).json()
+        self.assertLessEqual(f["peak"]["lo_kw"], f["peak"]["kw"])
+        self.assertLessEqual(f["peak"]["kw"], f["peak"]["hi_kw"])
+        for r in f["evaluation"]["rooms"].values():
+            self.assertGreaterEqual(r["interval_coverage_80"], r["interval_coverage_80_uncalibrated"])
