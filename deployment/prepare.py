@@ -1,5 +1,6 @@
 """Stage the Vercel project from source, synthetic data and the built React frontend."""
 import gzip
+import lightgbm as lgb
 import json
 import os
 from pathlib import Path
@@ -42,7 +43,15 @@ def main():
     models, metrics = forecasting.train()
     trees = {key: [export_tree(tree["tree_structure"]) for tree in model.dump_model()["tree_info"]]
              for key, model in models.items()}
-    (app_dir / "trained.json").write_text(json.dumps({"models": trees, "evaluation": metrics}), encoding="utf-8")
+    # Also ship the exact boosters (main and 10%/90% quantile) as LightGBM model text. When LightGBM is installed on
+    # the host they are loaded instead of the portable trees, so TreeSHAP contributions and intervals work without
+    # training at cold start. Without LightGBM the portable trees are used as before.
+    quantiles = forecasting.quantile_models() or {}
+    (app_dir / "trained.json").write_text(json.dumps({
+        "models": trees, "evaluation": metrics,
+        "boosters": {key: model.model_to_string() for key, model in models.items()},
+        "quantiles": {key: [q.model_to_string() for q in pair] for key, pair in quantiles.items()},
+    }), encoding="utf-8")
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
     try:
@@ -59,6 +68,9 @@ def main():
                 rows.append(forecasting.features(room, target, lag))
             native = models[key].predict(rows, num_threads=1)
             portable = Forest(trees[key]).predict(rows)
+            shipped = lgb.Booster(model_str=models[key].model_to_string()).predict(rows, num_threads=1)
+            if any(abs(a - b) > 1e-9 for a, b in zip(native, shipped, strict=True)):
+                raise ValueError("Shipped booster mismatch for " + key)
             if any(abs(a - b) > 1e-9 for a, b in zip(native, portable, strict=True)):
                 raise ValueError("Model export mismatch for " + key)
     finally:

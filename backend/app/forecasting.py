@@ -73,13 +73,36 @@ def warm_up():
 
 
 @lru_cache(maxsize=1)
-def _train():
+def _exported():
+    """Models staged by deployment/prepare.py for the hosted build, or None when running from source."""
     exported = Path(__file__).with_name("trained.json")
-    if exported.is_file():
+    if not exported.is_file():
+        return None
+    data = json.loads(exported.read_text())
+    return data if data["evaluation"].get("model") == VERSION else None
+
+
+def _boosters(texts):
+    """The exact LightGBM boosters from their saved text, or None when LightGBM is not installed."""
+    if not texts:
+        return None
+    try:
+        import lightgbm as lgb
+    except ImportError:
+        return None
+    return {key: lgb.Booster(model_str=text) for key, text in texts.items()}
+
+
+@lru_cache(maxsize=1)
+def _train():
+    data = _exported()
+    if data:
+        boosters = _boosters(data.get("boosters"))
+        if boosters:
+            # Hosted build with LightGBM installed: the exact trained models, so TreeSHAP contributions work.
+            return boosters, data["evaluation"]
         from .portable_model import Forest
-        data = json.loads(exported.read_text())
-        if data["evaluation"].get("model") == VERSION:
-            return {key: Forest(trees) for key, trees in data["models"].items()}, data["evaluation"]
+        return {key: Forest(trees) for key, trees in data["models"].items()}, data["evaluation"]
     import lightgbm as lgb
     import numpy as np
     models, rooms = {}, {}
@@ -136,6 +159,10 @@ def quantile_models():
         import numpy as np
     except ImportError:
         return None
+    data = _exported()
+    if data and data.get("quantiles"):
+        # Shipped with the hosted build, so a cold start loads them instead of training 14 models.
+        return {key: tuple(lgb.Booster(model_str=text) for text in pair) for key, pair in data["quantiles"].items()}
     result = {}
     for key, room in ROOMS.items():
         x, y, _, _ = dataset(room)
