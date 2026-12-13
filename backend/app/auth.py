@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Depends, HTTPException, Request, Response
 
 from .storage import ROOT, transaction
+from . import demo_sessions
 
 COOKIE = "wattwise_session"
 IDLE = timedelta(minutes=int(os.getenv("WATTWISE_SESSION_IDLE_MINUTES", "30")))
@@ -104,18 +105,33 @@ def login(campus_id, password, response: Response, client="local", request: Requ
     return issue_session(account, response, request)
 
 
-def issue_session(account, response, request):
-    campus_id = account["campus_id"]
+def issue_session(account, response, request, *, institutional=None):
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+    if institutional:
+        token = "oidc." + token
     issued = now()
     with transaction(True) as db:
+        if institutional:
+            public_id, binding = institutional
+            linked = db.execute("SELECT account FROM analyst_directory WHERE public_id=?", (public_id,)).fetchone()
+            account = find_account(db, linked[0]) if linked else None
+            if not account or account["role"] != ANALYST_ROLE:
+                raise HTTPException(403, "No approved analyst link.")
+        campus_id = account["campus_id"]
         # Purge expired and idle sessions so the table never accumulates stale tokens.
+        db.execute("""UPDATE demo_sessions SET touched=(SELECT last_seen FROM sessions WHERE token=demo_sessions.token)
+                      WHERE token IN (SELECT token FROM sessions WHERE expires <= ? OR last_seen <= ?)""",
+                   (issued.isoformat(), (issued - IDLE).isoformat()))
         db.execute("DELETE FROM sessions WHERE expires <= ? OR last_seen <= ?",
                    (issued.isoformat(), (issued - IDLE).isoformat()))
         db.execute("DELETE FROM login_attempts WHERE campus_id=?", (campus_id,))
         db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?)",
                    (hashlib.sha256(token.encode()).hexdigest(), campus_id, csrf, issued.isoformat(),
                     issued.isoformat(), (issued + ABSOLUTE).isoformat()))
+        if institutional:
+            db.execute("INSERT INTO oidc_sessions VALUES(?,?)", (hashlib.sha256(token.encode()).hexdigest(), binding))
+        if account.get("role") in (ADMIN_ROLE, VIEWER_ROLE):
+            demo_sessions.begin(db, hashlib.sha256(token.encode()).hexdigest(), issued)
     response.set_cookie(COOKIE, token, httponly=True, samesite="strict", path="/",
                         secure=bool(request and secure_cookie(request)), max_age=int(ABSOLUTE.total_seconds()))
     return public(account, csrf, issued + IDLE)
@@ -151,6 +167,10 @@ def _session(request: Request):
         expired = not row or current >= datetime.fromisoformat(row["expires"]) or \
             current - datetime.fromisoformat(row["last_seen"]) >= IDLE
         account = None if expired else find_account(db, row["campus_id"])
+        if account and token.startswith("oidc."):
+            from . import oidc
+            if account["role"] != ANALYST_ROLE or not oidc.allowed(db, digest, row["campus_id"]):
+                account = None
     if expired:
         if row:
             _quiet_write("DELETE FROM sessions WHERE token=?", (digest,))
@@ -178,7 +198,9 @@ def logout(request: Request, response: Response):
     token = request.cookies.get(COOKIE)
     if token:
         with transaction(True) as db:
-            db.execute("DELETE FROM sessions WHERE token=?", (hashlib.sha256(token.encode()).hexdigest(),))
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            db.execute("UPDATE demo_sessions SET touched=? WHERE token=?", (now().isoformat(), digest))
+            db.execute("DELETE FROM sessions WHERE token=?", (digest,))
     response.delete_cookie(COOKIE, path="/")
     return {"signed_out": True}
 

@@ -1,0 +1,9 @@
+# Optional local PDF preview. The running service and CSV path do not import these packages.
+pdfplumber==0.11.9
+pypdfium2==5.15.2
+winrt-Windows.Foundation==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Media.Ocr==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Globalization==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Storage.Streams==4!10.0.28000.3231; sys_platform == "win32"

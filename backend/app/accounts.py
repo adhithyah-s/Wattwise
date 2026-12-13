@@ -5,6 +5,7 @@ import io
 import time as systime
 import json
 import math
+import uuid
 import httpx
 import re
 from datetime import date, datetime, time, timedelta, timezone
@@ -19,9 +20,9 @@ def campus_zone(name):
     return ZoneInfo(name)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
-from . import account_model, auth, live
+from . import account_model, auth, demand, live, rates
 from .storage import transaction
 
 router = APIRouter()
@@ -117,6 +118,8 @@ def validate_setup(body):
                         val = int(row[key]) if key in ("capacity","occupants") else float(row[key])
                         if not math.isfinite(val) or (key != "temperature_c" and val < 0):
                             raise ValueError(f"invalid {key}")
+                if room and row.get("occupants") and int(row["occupants"]) > rooms[room]:
+                    raise ValueError("occupants exceed room capacity")
                 if kind == "rooms":
                     if room in rooms: raise ValueError("duplicate room ID")
                     if int(row["capacity"]) < 1: raise ValueError("capacity must be at least 1")
@@ -140,7 +143,9 @@ def validate_setup(body):
                     stamp = datetime.fromisoformat(row["interval_end" if kind=="readings" else "forecast_time"])
                     if stamp.utcoffset() is None: raise ValueError("include the time zone offset")
                     if kind == "readings":
-                        if stamp.minute % 15 or stamp.second or stamp.microsecond: raise ValueError("use a 15-minute interval end")
+                        stamp = stamp.astimezone(timezone.utc)
+                        if stamp.minute % 15 or stamp.second or stamp.microsecond:
+                            raise ValueError("use a 15-minute interval end")
                         if stamp > live.now(): raise ValueError("reading time is in the future")
                         if (room,stamp) in seen: raise ValueError("duplicate room and interval")
                         seen.add((room,stamp))
@@ -226,7 +231,8 @@ def new_recovery_code(db, owner):
     raw = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(16))
     code = "-".join(raw[i:i+4] for i in range(0, 16, 4))
     db.execute(RECOVERY_TABLE)
-    db.execute("INSERT OR REPLACE INTO account_recovery VALUES (?,?)", (owner, auth.hash_password(code)))
+    db.execute("""INSERT INTO account_recovery VALUES (?,?)
+                   ON CONFLICT(campus_id) DO UPDATE SET code_hash=excluded.code_hash""", (owner, auth.hash_password(code)))
     return code
 
 
@@ -272,7 +278,8 @@ CONFIRM_TABLE = "CREATE TABLE IF NOT EXISTS session_confirmed (token TEXT PRIMAR
 def grant(db, token):
     db.execute(CONFIRM_TABLE)
     until = auth.now() + CONFIRM_WINDOW
-    db.execute("INSERT OR REPLACE INTO session_confirmed VALUES (?,?)", (token, until.isoformat()))
+    db.execute("""INSERT INTO session_confirmed VALUES (?,?)
+                   ON CONFLICT(token) DO UPDATE SET until=excluded.until""", (token, until.isoformat()))
     return until
 
 
@@ -365,10 +372,17 @@ def delete_account(body: DeleteAccount, response: Response, owner=Depends(confir
     with transaction(True) as db:
         live.initialize(db)
         db.execute(ACTION_TABLE)
-        for table in ("campus_devices", "campus_samples", "campus_manual", "campus_actions"):
+        for table in ("campus_devices", "campus_samples", "campus_manual", "campus_actions", "campus_rates"):
             db.execute(f"DELETE FROM {table} WHERE owner=?", (owner,))
+        db.execute(RECOVERY_TABLE)
+        db.execute(CONFIRM_TABLE)
+        db.execute("DELETE FROM account_recovery WHERE campus_id=?", (owner,))
+        db.execute("DELETE FROM login_attempts WHERE campus_id=?", (owner,))
+        db.execute("DELETE FROM session_confirmed WHERE token IN (SELECT token FROM sessions WHERE campus_id=?)",
+                   (owner,))
         db.execute("DELETE FROM sessions WHERE campus_id=?", (owner,))
         db.execute("DELETE FROM analyst_accounts WHERE campus_id=?", (owner,))
+    account_model.forget(owner)
     response.delete_cookie(auth.COOKIE, path="/")
     return {"deleted": True}
 
@@ -398,37 +412,26 @@ def set_count(body: RoomCount, owner=Depends(analyst)):
     return live.manual(owner, body.room, body.occupants, body.kw)
 
 
-@router.get("/api/account/workspace")
-def workspace(owner=Depends(analyst)):
-    with transaction() as db:
-        row = db.execute("SELECT setup,revision FROM analyst_accounts WHERE campus_id=?", (owner,)).fetchone()
-        setup = json.loads(row["setup"])
-        tables = {k:list(csv.DictReader(io.StringIO(v.strip().lstrip("\ufeff")))) for k,v in setup["datasets"].items()}
-        combined,signals,devices = live.merged_readings(db,owner,setup,tables.get("readings",[]))
-        actions = account_actions(db, owner)
-    tables["readings"] = combined
-    readings = [r for r in combined if r.get("kw") not in (None,"")]
-    weather_key = live.location(setup)
-    online,failed = live.weather(weather_key) if weather_key else ({},False)
-    if online.get("forecast"): tables["weather"] = online["forecast"]
-    kwh = sum(float(r["kw"])*0.25 for r in readings)
-    zone = campus_zone(setup["timezone"])
-    projection, flags = [], []
-    rooms = {r["room"]:r for r in tables["rooms"]}
+def _campus_data(db, owner):
+    row = db.execute("SELECT setup,revision FROM analyst_accounts WHERE campus_id=?", (owner,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Campus account no longer exists.")
+    setup = json.loads(row["setup"])
+    tables = {k: list(csv.DictReader(io.StringIO(v.strip().lstrip("\ufeff")))) for k, v in setup["datasets"].items()}
+    tables["readings"], signals, devices = live.merged_readings(db, owner, setup, tables.get("readings", []))
+    # The merge orders all sources newest first, including count-only events.
     latest = {}
-    ordered = sorted(readings, key=lambda r: datetime.fromisoformat(r["interval_end"]))
-    for r in ordered:
-        latest[r["room"]] = r
-    if ordered:
-        issued = datetime.fromisoformat(ordered[-1]["interval_end"])
-        for r in ordered:
-            target = datetime.fromisoformat(r["interval_end"]) + timedelta(days=7)
-            if issued < target <= issued + timedelta(days=1):
-                projection.append({"room":r["room"],"interval_end":target.isoformat(),"baseline_kw":r["kw"]})
-    mode = setup.get("occupancy_mode", "timetable")
+    for reading in tables["readings"]:
+        if reading.get("kw") not in (None, ""):
+            latest.setdefault(reading["room"], reading)
+    return setup, row["revision"], tables, signals, devices, latest
+
+
+def _current_flags(tables, latest, signals, zone, mode, revision, now):
+    flags = []
+    rooms = {r["room"]: r for r in tables["rooms"]}
     equipment = tables.get("equipment", [])
     recent_counts = {s["room"]:s for s in signals if s["signal"]=="Occupancy (people)"}
-    now = live.now()
     local = now.astimezone(zone)
     for room, r in latest.items():
         end = datetime.fromisoformat(r["interval_end"])
@@ -449,8 +452,44 @@ def workspace(owner=Depends(analyst)):
             empty = False
         # A measured empty room counts even without a schedule; an estimate needs the schedule to mean anything.
         if (has_schedule or measured) and not expected_use and empty and round(excess, 9) > 0.15:
-            flags.append({"room":room,"interval_end":r["interval_end"],"interval_end_utc":end.astimezone(timezone.utc).isoformat(),"kw":float(r["kw"]),"excess_kw":round(excess,3),
+            # Bind a click to the power, occupancy and inventory the operator reviewed.
+            evidence = [revision, r, count if measured else source, equipment, rooms[room]]
+            fingerprint = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+            flags.append({"reading_revision": fingerprint, "switch_off": suggestion(switchable(equipment, room), round(excess, 3)),
+                          "room":room,"interval_end":r["interval_end"],"interval_end_utc":end.astimezone(timezone.utc).isoformat(),"kw":float(r["kw"]),"excess_kw":round(excess,3),
                           "potential_kwh":round(excess*0.25,3),"occupancy_source":source})
+    return flags
+
+
+def weekly_projection(readings):
+    projection = []
+    if readings:
+        issued = datetime.fromisoformat(readings[0]["interval_end"]).astimezone(timezone.utc)
+        for r in reversed(readings):
+            target = datetime.fromisoformat(r["interval_end"]).astimezone(timezone.utc) + timedelta(days=7)
+            if issued < target <= issued + timedelta(days=1):
+                projection.append({"room": r["room"], "interval_end": target.isoformat(), "baseline_kw": r["kw"]})
+    return projection
+
+
+@router.get("/api/account/workspace")
+def workspace(owner=Depends(analyst)):
+    with transaction() as db:
+        setup, revision, tables, signals, devices, latest = _campus_data(db, owner)
+        actions = account_actions(db, owner)
+    readings = [r for r in tables["readings"] if r.get("kw") not in (None, "")]
+    weather_key = live.location(setup)
+    online, failed = live.weather(weather_key) if weather_key else ({}, False)
+    if online.get("forecast"):
+        tables["weather"] = online["forecast"]
+    kwh = math.fsum(float(r["kw"]) * 0.25 for r in readings)
+    zone = campus_zone(setup["timezone"])
+    mode = setup.get("occupancy_mode", "timetable")
+    rooms = {r["room"]: r for r in tables["rooms"]}
+    now = live.now()
+    local = now.astimezone(zone)
+    flags = _current_flags(tables, latest, signals, zone, mode, revision, now)
+    projection = weekly_projection(readings)
     # Without a fresh measured count, show the timetable estimate so every room has a number.
     if mode == "timetable":
         for signal in signals:
@@ -461,17 +500,17 @@ def workspace(owner=Depends(analyst)):
             signal.update(value=str(people), last_reading=local.isoformat(), received=None,
                           source="Timetable estimate", basis=basis)
     extra = insights(tables, setup, signals, readings, latest, projection, flags, zone, mode, devices,
-                     model_key=(owner, row["revision"], len(readings), ordered[-1]["interval_end"] if ordered else None, round(kwh, 3)),
+                     model_key=(owner, revision),
                      actions=actions)
     return {"signals":signals,"devices":devices,"current_weather":online.get("current") or setup.get("outdoor_weather"),
-            "weather_failed":failed,"setup":{**setup,"occupancy_mode":mode},"revision":row["revision"],"tables":tables,"forecast":projection,"flags":flags,"kwh":kwh,"cost":kwh*setup["tariff"],
+            "weather_failed":failed,"setup":{**setup,"occupancy_mode":mode},"revision":revision,"tables":tables,"forecast":projection,"flags":flags,"kwh":kwh,"cost":kwh*setup["tariff"],
             "co2":kwh*setup["emissions"], **extra}
 
 
 def switchable(equipment, room):
     """Running equipment in the room that may be switched off, largest first."""
     items = [e for e in equipment if e["room"] == room and e["shutdown_permitted"].lower() == "true"
-             and e["essential"].lower() != "true" and e.get("state", "on").lower() != "off"]
+             and e["essential"].lower() != "true" and e.get("state", "on").strip().lower() == "on" and float(e["current_kw"]) > 0]
     return sorted(({"equipment": e["equipment"], "kw": float(e["current_kw"])} for e in items), key=lambda e: -e["kw"])
 
 
@@ -481,6 +520,64 @@ def suggestion(items, excess):
         if total >= excess - 0.05: break
         picked.append(item); total += item["kw"]
     return picked
+
+
+def waste_intervals(tables, zone, mode, decisions, since, now, *, unassessed=None):
+    """One threshold, occupancy rule and set of exclusions for reports and the workspace."""
+    rooms = {r["room"]: r for r in tables["rooms"]}
+    idle = {key: idle_kw(room, tables.get("equipment", [])) for key, room in rooms.items()}
+    scheduled_rooms = {s["room"] for s in tables.get("timetable", [])}
+    counts = {}
+    schedules = {key: {"timetable": []} for key in rooms}
+    for block in tables.get("timetable", []):
+        if block["room"] in schedules:
+            schedules[block["room"]]["timetable"].append(block)
+    for r in reversed(tables["readings"]):  # oldest first, including separate people-counter events
+        end = datetime.fromisoformat(r["interval_end"])
+        if r.get("occupants") not in (None, ""):
+            counts[r["room"]] = (end, int(r["occupants"]))
+        if r.get("kw") in (None, ""): continue
+        if end < since or end > now or r["room"] not in rooms: continue
+        decision = decisions.get((r["room"], end.astimezone(timezone.utc).isoformat()))
+        if decision and decision["decision"] == "dismissed": continue
+        start = (end - timedelta(minutes=15)).astimezone(zone)
+        if in_class(schedules[r["room"]], r["room"], start) and not closed_day(tables, start.date()): continue
+        count = counts.get(r["room"])
+        measured = bool(count and end - count[0] <= FRESH)
+        if measured: empty = count[1] == 0
+        elif mode == "timetable" and r["room"] in scheduled_rooms: empty = True
+        else:
+            if unassessed is not None:
+                unassessed[r["room"]] += 1
+            continue
+        excess = float(r["kw"]) - idle[r["room"]]
+        if empty and round(excess, 9) > 0.15:
+            yield r["room"], end, excess, measured
+
+
+def forecast_demand(tables, rooms, readings, projection, flags, tariff, zone, model_key, now, *, weekly_only=False):
+    scheduled_rooms = {s["room"] for s in tables.get("timetable", [])}
+    # Forecast: a LightGBM model per room (two days of readings or more), else the weekly baseline.
+    model = (account_model.forecast(model_key, tables, readings, zone, in_class, closed_day)
+             if readings and not weekly_only else None)
+    modelled = (model or {}).get("rooms", {})
+    issued = max((datetime.fromisoformat(r["interval_end"]).astimezone(timezone.utc) for r in readings), default=None)
+    # A what-if scenario only. Never assume a future empty room based on a timetable alone.
+    limits = {}
+    for flag in flags:
+        key = flag["room"]
+        if (not issued or not now - account_model.STEP < issued <= now or flag["action"] or not flag["switch_off"]
+                or flag["occupancy_source"] == "Timetable estimate" or key not in scheduled_rooms
+                or datetime.fromisoformat(flag["interval_end_utc"]) != issued):
+            continue
+        until = _measurement_end(now, tables, key, zone)
+        first_start = issued if now == issued else issued + account_model.STEP
+        if first_start + account_model.STEP <= until:
+            limits[key] = {"start": first_start, "until": until, "idle_kw": flag["idle_kw"],
+                           "switchable_kw": math.fsum(item["kw"] for item in flag["switch_off"])}
+    forecast_rooms, forecast_series, peak = demand.summarize(
+        rooms, issued, modelled, projection, tariff, zone, limits)
+    return issued, forecast_rooms, forecast_series, peak
 
 
 def insights(tables, setup, signals, readings, latest, projection, flags, zone, mode, devices, model_key=None, actions=()):
@@ -517,10 +614,9 @@ def insights(tables, setup, signals, readings, latest, projection, flags, zone, 
                           "has_schedule": key in scheduled_rooms, "device": key in devices, "status": status})
     for flag in flags:
         excess = flag["excess_kw"]
-        options = switchable(equipment, flag["room"])
         flag.update(name=rooms[flag["room"]]["name"], potential_inr=round(flag["potential_kwh"] * tariff, 2),
                     potential_co2_kg=round(flag["potential_kwh"] * factor, 3), hourly_inr=round(excess * tariff, 2),
-                    idle_kw=round(idle_kw(rooms[flag["room"]], equipment), 3), switch_off=suggestion(options, excess))
+                    idle_kw=round(idle_kw(rooms[flag["room"]], equipment), 3))
     action_rows = measure_actions(actions, readings, rooms, tariff, factor)
     decisions = {(a["room"], a["interval_end"]): a for a in reversed(action_rows)}
     by_room = {r["room"]: r for r in rooms_now}
@@ -532,63 +628,16 @@ def insights(tables, setup, signals, readings, latest, projection, flags, zone, 
     # Past week: intervals outside the schedule (or on closed days) when the room was empty but above idle.
     waste = {key: {"room": key, "name": room["name"], "kwh": 0.0, "intervals": 0, "last": None} for key, room in rooms.items()}
     since = now - timedelta(days=7)
-    counts = {}
-    for r in reversed(tables["readings"]):  # oldest first, including separate people-counter events
-        end = datetime.fromisoformat(r["interval_end"])
-        if r.get("occupants") not in (None, ""):
-            counts[r["room"]] = (end, int(r["occupants"]))
-        if r.get("kw") in (None, ""): continue
-        if end < since or end > now or r["room"] not in rooms: continue
-        decision = decisions.get((r["room"], end.astimezone(timezone.utc).isoformat()))
-        if decision and decision["decision"] == "dismissed": continue
-        start = (end - timedelta(minutes=15)).astimezone(zone)
-        if in_class(tables, r["room"], start) and not closed_day(tables, start.date()): continue
-        count = counts.get(r["room"])
-        if count and end - count[0] <= FRESH: empty = count[1] == 0
-        elif mode == "timetable" and r["room"] in scheduled_rooms: empty = True
-        else: continue
-        excess = float(r["kw"]) - idle_kw(rooms[r["room"]], equipment)
-        if empty and round(excess, 9) > 0.15:
-            w = waste[r["room"]]
-            w["kwh"] += excess * 0.25; w["intervals"] += 1
-            w["last"] = max(w["last"] or "", end.astimezone(timezone.utc).isoformat())
+    for key, end, excess, _ in waste_intervals(tables, zone, mode, decisions, since, now):
+        w = waste[key]
+        w["kwh"] += excess * 0.25
+        w["intervals"] += 1
+        w["last"] = end.astimezone(timezone.utc).isoformat()
     for w in waste.values():
         w.update(kwh=round(w["kwh"], 3), hours=w["intervals"] / 4, inr=round(w["kwh"] * tariff, 2), co2_kg=round(w["kwh"] * factor, 3))
-    # Forecast: a LightGBM model per room (two days of readings or more), else the weekly baseline.
-    model = account_model.forecast(model_key, tables, readings, zone, in_class, closed_day) if readings else None
-    modelled = (model or {}).get("rooms", {})
-    per_room, series = {}, {}
-    def add(room, stamp, kw, base):
-        item = per_room.setdefault(room, {"room": room, "name": rooms[room]["name"], "slots": 0, "kwh": 0.0, "peak_kw": 0.0, "peak_time": None})
-        item["slots"] += 1; item["kwh"] += kw * 0.25
-        if item["peak_time"] is None or kw > item["peak_kw"]: item["peak_kw"], item["peak_time"] = kw, stamp
-        point = series.setdefault(stamp, {"time": stamp, "model": 0.0, "baseline": 0.0, "baseline_rooms": 0})
-        point["model"] += kw
-        if base is not None: point["baseline"] += base; point["baseline_rooms"] += 1
-    for room, item in modelled.items():
-        if room in rooms:
-            for pt in item["points"]: add(room, pt["time"], pt["model"], pt["baseline"])
-    # Never add a handful of weekly points to an otherwise complete daily total.
-    weekly = {}
-    for pt in projection:
-        weekly.setdefault(pt["room"], []).append(pt)
-    for key, points in weekly.items():
-        if key in modelled or key not in rooms or len(points) != account_model.HORIZON: continue
-        for pt in points:
-            stamp = datetime.fromisoformat(pt["interval_end"]).astimezone(timezone.utc).isoformat()
-            add(pt["room"], stamp, float(pt["baseline_kw"]), float(pt["baseline_kw"]))
-    forecast_rooms = []
-    for key_, room in rooms.items():
-        item = per_room.get(key_, {"room": key_, "name": room["name"], "slots": 0, "kwh": None, "peak_kw": None, "peak_time": None})
-        fit = modelled.get(key_)
-        item.update(cost_inr=round(item["kwh"] * tariff, 2) if item["slots"] else None,
-                    method="LightGBM" if fit else ("Weekly baseline" if item["slots"] else None),
-                    mae_model=fit and fit["mae_model"], mae_baseline=fit and fit["mae_baseline"], test_rows=fit and fit["test_rows"])
-        forecast_rooms.append(item)
-    total = sum(item["kwh"] for item in per_room.values())
-    forecast_series = [{"time": t, "model": round(v["model"], 3),
-                        "baseline": round(v["baseline"], 3) if v["baseline_rooms"] == len(per_room) else None}
-                       for t, v in sorted(series.items())]
+    issued, forecast_rooms, forecast_series, peak = forecast_demand(
+        tables, rooms, readings, projection, flags, tariff, zone, model_key, now)
+    total = math.fsum(item["kwh"] for item in forecast_rooms if item["slots"])
     first = min((datetime.fromisoformat(r["interval_end"]) for r in readings), default=None)
     last = max((datetime.fromisoformat(r["interval_end"]) for r in readings), default=None)
     checklist = [
@@ -597,14 +646,14 @@ def insights(tables, setup, signals, readings, latest, projection, flags, zone, 
         {"key": "equipment", "done": bool(equipment), "label": "List equipment so WattWise knows what can be switched off"},
         {"key": "power", "done": any(r["kw"] is not None for r in rooms_now),
          "label": "Send a power reading (room key, readings CSV, or a kW value with Set count now)"},
-        {"key": "history", "done": bool(modelled),
-         "label": "Collect two days of readings to unlock the 24-hour forecast"},
+        {"key": "history", "done": any(r["method"] == "LightGBM" for r in forecast_rooms),
+         "label": "Collect two complete days of quarter-hour readings to unlock the forecast"},
         {"key": "weather", "done": bool(live.location(setup)), "label": "Set your campus location for live weather (optional)"},
     ]
     return {"rooms_now": rooms_now, "waste_week": sorted(waste.values(), key=lambda w: -w["kwh"]),
-            "forecast_rooms": forecast_rooms, "forecast_series": forecast_series,
+            "forecast_rooms": forecast_rooms, "forecast_series": forecast_series, "forecast_peak": peak,
             "forecast_totals": {"kwh": total, "cost_inr": round(total * tariff, 2), "co2_kg": total * factor},
-            "forecast_issued": (model or {}).get("issued"), "actions": action_rows,
+            "forecast_issued": issued.isoformat() if forecast_series else None, "actions": action_rows,
             "savings": {k: round(sum(a[k] for a in action_rows), 3) for k in ("measured_kwh", "measured_inr", "measured_co2_kg")},
             "history": {"first": first.isoformat() if first else None, "last": last.isoformat() if last else None,
                         "days": round((last - first).total_seconds() / 86400, 1) if first and last else 0},
@@ -615,10 +664,12 @@ def insights(tables, setup, signals, readings, latest, projection, flags, zone, 
 def save_setup(body: Setup, revision: int, owner=Depends(confirmed)):
     setup = validate_setup(body)
     with transaction(True) as db:
+        previous = db.execute("SELECT setup FROM analyst_accounts WHERE campus_id=?", (owner,)).fetchone()
         changed = db.execute("UPDATE analyst_accounts SET campus=?,setup=?,revision=revision+1 WHERE campus_id=? AND revision=?",
                              (body.campus.strip(),setup,owner,revision)).rowcount
         if changed:
             live.initialize(db)
+            rates.on_edit(db, owner, revision + 1, json.loads(previous["setup"]), json.loads(setup), live.now())
             allowed=live.rooms(json.loads(setup))
             for device in list(db.execute("SELECT room FROM campus_devices WHERE owner=?",(owner,))):
                 if device[0] not in allowed:
@@ -640,11 +691,13 @@ def account_actions(db, owner):
     return [dict(r) for r in db.execute("SELECT * FROM campus_actions WHERE owner=? ORDER BY decided DESC", (owner,))]
 
 
-def measure_actions(actions, readings, rooms, tariff, factor):
-    """Saving per interval = power when the switch-off was recorded minus the metered power afterwards,
-    counted until the room's next class or 4 hours, whichever is first."""
+def measure_actions(actions, readings, rooms, tariff, factor, *, as_of=None, slots=None):
+    """Signed meter change relative to the pre-action reading, over whole intervals only."""
     out = []
     next_switch = {}
+    now = as_of or live.now()
+    step = account_model.STEP
+    meter = {(r["room"], datetime.fromisoformat(r["interval_end"])): float(r["kw"]) for r in readings}
     for a in actions:  # newest first
         start, until = datetime.fromisoformat(a["decided"]), datetime.fromisoformat(a["until"])
         room = a["room"]
@@ -654,25 +707,62 @@ def measure_actions(actions, readings, rooms, tariff, factor):
             previous = next((datetime.fromisoformat(r["interval_end"]) for r in readings
                              if r["room"] == room and start - FRESH <= datetime.fromisoformat(r["interval_end"]) <= start), None)
             interval = previous.astimezone(timezone.utc).isoformat() if previous else None
-        after = []
+        changes = []
+        expected = due = 0
         if a["decision"] == "switched_off":
             until = min(until, next_switch.get(room, until))
             next_switch[room] = start
-            after = [r for r in readings if r["room"] == room and start < datetime.fromisoformat(r["interval_end"]) <= until]
-        kwh = sum(max(0.0, a["kw_before"] - float(r["kw"])) * 0.25 for r in after)
-        done = live.now() >= until
-        status = ("Dismissed" if a["decision"] == "dismissed" else "Measured" if done and after
-                  else "No follow-up readings" if done else "Measuring" if after else "Waiting for the next reading")
+            # A reading represents the preceding 15 minutes. A partial first
+            # interval cannot be attributed to this action, even fractionally.
+            boundary = start.replace(minute=start.minute // 15 * 15, second=0, microsecond=0)
+            if boundary < start:
+                boundary += step
+            expected = max(0, (until - boundary) // step)
+            due = max(0, (min(now, until) - boundary) // step)
+            for index in range(1, due + 1):
+                value = meter.get((room, boundary + index * step))
+                if slots is not None:
+                    slots.append((a["id"], room, boundary + index * step, a["kw_before"], value))
+                if value is not None:
+                    changes.append((a["kw_before"] - value) * 0.25)
+        kwh = math.fsum(changes)
+        missing = due - len(changes)
+        done = now >= until
+        status = ("Dismissed" if a["decision"] == "dismissed" else
+                  "No full intervals" if not expected else
+                  "No follow-up readings" if done and not changes else
+                  "Incomplete" if done and missing else "Measured" if done else
+                  "Measuring" if changes else "Waiting for the next reading")
         out.append({**a, "interval_end": interval, "until": until.isoformat(),
                     "equipment": json.loads(a["equipment"]), "name": rooms.get(room, {}).get("name", room),
-                    "intervals": len(after), "measured_kwh": round(kwh, 3), "measured_inr": round(kwh * tariff, 2),
+                    "intervals": len(changes), "expected_intervals": expected, "missing_intervals": missing,
+                    "measured_kwh": round(kwh, 3), "measured_inr": round(kwh * tariff, 2),
                     "measured_co2_kg": round(kwh * factor, 3), "status": status})
     return out
+
+
+def _measurement_end(decided, tables, room, zone):
+    """Stop at the actual next class start, including non-quarter hours and midnight."""
+    until = decided + timedelta(hours=MEASURE_HOURS)
+    day = decided.astimezone(zone).date()
+    for date_ in (day, day + timedelta(days=1)):
+        if closed_day(tables, date_):
+            continue
+        for block in tables.get("timetable", []):
+            if (block["room"] != room or block["weekday"].title() != date_.strftime("%A")
+                    or (block.get("effective_from") or "") > date_.isoformat()):
+                continue
+            start = datetime.combine(date_, time.fromisoformat(block["start"]), zone).astimezone(timezone.utc)
+            if decided < start < until:
+                until = start
+    return until
 
 
 class ActionBody(BaseModel):
     room: str = Field(min_length=1, max_length=80)
     decision: str = Field(pattern="^(switched_off|dismissed)$")
+    interval_end: AwareDatetime
+    reading_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     equipment: list[str] = Field(default_factory=list, max_length=50)
     note: str = Field(default="", max_length=300)
 
@@ -680,32 +770,32 @@ class ActionBody(BaseModel):
 @router.post("/api/account/actions")
 def record_action(body: ActionBody, owner=Depends(analyst)):
     """Record that someone switched off a flagged room's equipment (or that the flag is not waste)."""
-    data = workspace(owner)
-    flag = next((f for f in data["flags"] if f["room"] == body.room), None)
-    if not flag:
-        raise HTTPException(409, "This room is not flagged any more. Refresh the page.")
-    if flag.get("action"):
-        raise HTTPException(409, "A decision is already recorded for this reading.")
-    zone = campus_zone(data["setup"]["timezone"])
-    decided = live.now().replace(microsecond=0)
-    local = decided.astimezone(zone)
-    # Measure until the next scheduled class today, or 4 hours.
-    until = decided + timedelta(hours=MEASURE_HOURS)
-    for minutes in range(15, MEASURE_HOURS * 60 + 1, 15):
-        t = local + timedelta(minutes=minutes)
-        if in_class(data["tables"], body.room, t) and not closed_day(data["tables"], t.date()):
-            until = decided + timedelta(minutes=minutes)
-            break
-    import uuid
+    # Re-read and validate evidence in the same transaction as the insert. This
+    # also avoids weather requests and model training while a write lock is held.
     with transaction(True) as db:
+        setup, revision, tables, signals, _, latest = _campus_data(db, owner)
+        zone = campus_zone(setup["timezone"])
+        decided = live.now()
+        flags = _current_flags(tables, latest, signals, zone, setup.get("occupancy_mode", "timetable"), revision, decided)
+        flag = next((f for f in flags if f["room"] == body.room), None)
+        if (not flag or flag["interval_end_utc"] != body.interval_end.astimezone(timezone.utc).isoformat()
+                or flag["reading_revision"] != body.reading_revision):
+            raise HTTPException(409, "This reading or its evidence changed. Review the current flag and try again.")
+        equipment = []
+        if body.decision == "switched_off":
+            equipment = [item["equipment"] for item in flag["switch_off"]]
+            if not equipment or sorted(body.equipment) != sorted(equipment):
+                raise HTTPException(409, "Review the current list of switchable equipment before recording a switch-off.")
+        room = next(r for r in tables["rooms"] if r["room"] == body.room)
+        idle = idle_kw(room, tables.get("equipment", []))
+        until = _measurement_end(decided, tables, body.room, zone)
         db.execute(ACTION_TABLE)
         if "interval_end" not in {r["name"] for r in db.execute("PRAGMA table_info(campus_actions)")}:
             db.execute("ALTER TABLE campus_actions ADD COLUMN interval_end TEXT")
         if db.execute("SELECT 1 FROM campus_actions WHERE owner=? AND room=? AND interval_end=?",
                       (owner, body.room, flag["interval_end_utc"])).fetchone():
             raise HTTPException(409, "A decision is already recorded for this reading.")
-        equipment = body.equipment if body.decision == "switched_off" else []
         db.execute("INSERT INTO campus_actions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                    (uuid.uuid4().hex, owner, body.room, decided.isoformat(), body.decision, json.dumps(equipment),
-                    flag["kw"], flag["idle_kw"], until.isoformat(), body.note.strip() or None, flag["interval_end_utc"]))
+                    flag["kw"], idle, until.isoformat(), body.note.strip() or None, flag["interval_end_utc"]))
     return {"recorded": True, "room": body.room, "decision": body.decision, "measure_until": until.isoformat()}

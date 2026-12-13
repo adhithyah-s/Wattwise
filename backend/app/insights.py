@@ -5,7 +5,7 @@ Everything is computed from the simulated readings, the verified timetable/calen
 day-ahead forecaster. Nothing here changes equipment."""
 from datetime import datetime, timedelta
 
-from . import college, config, forecasting
+from . import college, config, forecasting, planner
 from .simulator import ROOMS, STEP, sessions
 
 CAUSES = {
@@ -39,7 +39,7 @@ def waste_by_cause(db, run, now, days=7):
     for key, room in ROOMS.items():
         if all(d["essential"] for d in room["equipment"]):
             continue  # essential load is never waste
-        for t, kw, occ in db.execute("SELECT time,kw,occupants FROM readings WHERE run=? AND room=? AND time>? AND time<=?",
+        for t, kw, occ in db.execute("SELECT time,kw,occupants FROM simulation_readings WHERE run=? AND room=? AND time>? AND time<=?",
                                      (run, key, since.isoformat(), now.isoformat())):
             if kw is None or occ:
                 continue
@@ -71,7 +71,7 @@ def anomalies(db, run, now, hours=24):
     targets = [now - STEP * n for n in range(hours * 4 - 1, -1, -1)]
     found = []
     for key, room in ROOMS.items():
-        actual = {r[0]: r[1] for r in db.execute("SELECT time,kw FROM readings WHERE run=? AND room=? AND time>=? AND time<=?",
+        actual = {r[0]: r[1] for r in db.execute("SELECT time,kw FROM simulation_readings WHERE run=? AND room=? AND time>=? AND time<=?",
                                                   (run, key, targets[0].isoformat(), now.isoformat()))}
         predicted, _, x = forecasting.predict(db, run, key, targets)
         lo, hi = forecasting.interval(key, x)
@@ -102,7 +102,7 @@ def heatmap(db, run, now):
     """Average kW per room and hour of day over the last 7 days."""
     since = now - timedelta(days=7)
     cells = {k: [[0.0, 0] for _ in range(24)] for k in ROOMS}
-    for room, t, kw in db.execute("SELECT room,time,kw FROM readings WHERE run=? AND time>? AND time<=?",
+    for room, t, kw in db.execute("SELECT room,time,kw FROM simulation_readings WHERE run=? AND time>? AND time<=?",
                                   (run, since.isoformat(), now.isoformat())):
         if kw is None or room not in cells:
             continue
@@ -121,7 +121,9 @@ def work_orders(db, run, now):
     for rec in db.execute("SELECT * FROM recommendations WHERE run=? AND status IN ('pending','executed') ORDER BY issued", (run,)):
         import json
         plans = json.loads(rec["plans"])
-        best = plans[0]
+        best = planner.selected_plan(plans)
+        if not best:
+            continue
         room = ROOMS[rec["room"]]
         device = next((d["label"] for d in room["equipment"] if d["id"] == rec["equipment"]), rec["equipment"])
         orders.append({"id": "WO-" + rec["id"][:6].upper(), "room": room["name"], "priority": "High" if rec["status"] == "pending" else "Done",

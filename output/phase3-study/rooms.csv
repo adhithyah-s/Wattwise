@@ -1,0 +1,21 @@
+room,name,type,capacity,idle_kw
+R001,Computing lab,Lab,30,0.2
+R002,Electronics lab,Lab,30,0.2
+R003,Design studio,Classroom,30,0.2
+R004,Seminar room,Classroom,30,0.2
+R005,Lecture hall,Classroom,30,0.2
+R006,Reading room,Classroom,30,0.2
+R007,Computing lab,Lab,30,0.2
+R008,Electronics lab,Lab,30,0.2
+R009,Design studio,Classroom,30,0.2
+R010,Seminar room,Classroom,30,0.2
+R011,Lecture hall,Classroom,30,0.2
+R012,Reading room,Classroom,30,0.2
+R013,Computing lab,Lab,30,0.2
+R014,Electronics lab,Lab,30,0.2
+R015,Design studio,Classroom,30,0.2
+R016,Seminar room,Classroom,30,0.2
+R017,Lecture hall,Classroom,30,0.2
+R018,Reading room,Classroom,30,0.2
+R019,Computing lab,Lab,30,0.2
+R020,Electronics lab,Lab,30,0.2

@@ -39,3 +39,9 @@ The planner enumerates three plans: shut down now, defer 15 min and keep running
 - the recommendation has not expired.
 
 The `sensitivity` table shows that each of the three plans wins under different return behaviour.
+
+## External analyst evaluation
+
+The separate analyst model in `backend/app/account_model.py` was evaluated on one [UNICON university meter](https://github.com/CDAC-lab/UNICON) from La Trobe University. Across 188 eligible days and 18,048 predictions, mean absolute error was 15.97 kW against 19.86 kW for the previous week. The 19.6% reduction concerns forecast error only. The earlier audit reproduced at 19.2% across 215 days. All shared predictions matched exactly. The difference comes from excluding days with gaps in the latest 192 readings.
+
+See the [reproducible benchmark and limitations](docs/evaluation/unicon/README.md) for the paired day-level intervals, clock sensitivity, method and daily results. The first daily peak was within 15 minutes of the actual peak on only 11 of 188 days, compared with 19 days for the weekly baseline. Use the curve for planning and verify current conditions. Data from [Moraliyage et al., HSI 2022](https://doi.org/10.1109/HSI55341.2022.9869498).

@@ -13,22 +13,24 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import actions, auth, campus_plan, college, config, consolidation, forecasting, ingestion, insights, planner
+from . import actions, auth, campus_plan, college, config, consolidation, demo_sessions, forecasting, ingestion, insights, planner
 from .agent import explain
 from .live import weather, weather_worker
 from .accounts import router as accounts_router
+from .companion import router as companion_router
+from . import forecast_jobs, oidc, prospective, report_store
 from fastapi import Depends
 from .auth import Admin
-from .detection import return_history, scan
+from .detection import evidence, return_history, scan
 from .simulator import ROOMS, STEP, at_minute, new_run, sample, scheduled, sessions, state, forecast_temperature
-from .storage import ROOT, SCHEMA, active, transaction
+from .storage import ROOT, SCHEMA, transaction
 
 SIMULATED = "Simulated"
 
 
 def reset(db):
     run = new_run(db)
-    now = datetime.fromisoformat(active(db)["clock"])
+    now = datetime.fromisoformat(db.execute("SELECT clock FROM runs WHERE id=?", (run,)).fetchone()[0])
     forecasting.save(db,run,now)
     return {"run":run,"clock":now.isoformat()}
 
@@ -36,30 +38,40 @@ def reset(db):
 @asynccontextmanager
 async def lifespan(app):
     if os.getenv("WATTWISE_HOSTED") == "1":
+        if "WATTWISE_POSTGRES_DSN" in os.environ:
+            raise RuntimeError("Hosted mode and PostgreSQL cannot run together.")
         yield
         return
     with transaction(True) as db:
         for ddl in SCHEMA.split(";"):
             if ddl.strip():
                 db.execute(ddl)
-        run = active(db)
-        stale = run and db.execute("SELECT COUNT(DISTINCT room) FROM readings WHERE run=?", (run["id"],)).fetchone()[0] != len(ROOMS)
-        if not run or stale:
-            reset(db)
+        ingestion.redact_legacy(db)
+        report_store.initialize(db)
+        demo_sessions.seed(db)
     # Train the forecast models in the background so the first page does not wait about 10 seconds.
     threading.Thread(target=forecasting.warm_up, daemon=True).start()
     worker = asyncio.create_task(weather_worker())
+    stop = asyncio.Event()
+    peak_worker = asyncio.create_task(forecast_jobs.worker(stop))
+    trial_worker = asyncio.create_task(prospective.worker(stop))
     try:
         yield
     finally:
+        stop.set()
         worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        await asyncio.gather(worker, peak_worker, trial_worker, return_exceptions=True)
+        if "WATTWISE_POSTGRES_DSN" in os.environ:
+            from .postgres import close
+            close()
 
 
 app = FastAPI(title="WattWise", version="2.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 app.include_router(accounts_router)
+app.include_router(oidc.router)
+app.include_router(companion_router)
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -126,8 +138,8 @@ def session(admin=Depends(auth.require_account)):
 
 # ---------------------------------------------------------------- shared helpers
 
-def check_clock(db, cmd):
-    run = active(db)
+def check_clock(db, cmd, admin):
+    run = demo_sessions.current(db, admin)
     if run["id"] != cmd.run or run["clock"] != cmd.clock.isoformat():
         raise HTTPException(409,"The simulation was changed in another window or by another user. The clock above is now up to date: try again.")
     return cmd.run,cmd.clock
@@ -181,14 +193,33 @@ def room_data(db, run, key, now):
     room = ROOMS[key]
     n, equipment = state(db,run,key,now)
     rec = db.execute("SELECT * FROM recommendations WHERE run=? AND room=? AND status='pending'",(run,key)).fetchone()
-    row = db.execute("SELECT * FROM readings WHERE run=? AND room=? ORDER BY time DESC LIMIT 1",(run,key)).fetchone()
+    row = db.execute("SELECT * FROM simulation_readings WHERE run=? AND room=? ORDER BY time DESC LIMIT 1",(run,key)).fetchone()
     reading = dict(row) if row else None
     fresh = freshness(reading, now)
     flag = waste_flag(room, reading, n, equipment, now, rec, fresh)
+    review = None
+    if flag and not rec:
+        prior = db.execute("""SELECT status FROM recommendations WHERE run=? AND room=? AND horizon>?
+                              AND status IN ('deferred','rejected','kept','blocked','executed')
+                              ORDER BY issued DESC LIMIT 1""", (run,key,iso(now))).fetchone()
+        if prior:
+            review, flag["stage"] = {
+                "deferred": ("Deferred", "Approved for the next interval, subject to a fresh check."),
+                "rejected": ("Rejected", "Shutdown rejected. The original schedule remains in effect."),
+                "kept": ("Kept running", "The approved plan keeps the equipment running."),
+                "blocked": ("Blocked", "Shutdown blocked at the last check."),
+                "executed": ("Executed", "Shutdown recorded. Monitoring remaining demand."),
+            }[prior["status"]]
+        elif evidence(db, run, key, now):
+            review, flag["stage"] = "Kept running", "No beneficial shutdown plan remains in this window."
+        elif not fresh["fresh"]:
+            flag["stage"] = "Waiting for a complete, current meter reading."
     if not fresh["fresh"]:
         status = 'Check meter'
     elif rec:
         status = "Review needed"
+    elif review:
+        status = review
     elif all(d["essential"] for d in equipment):
         status = "Protected"
     elif n > 0 and not scheduled(room,now - STEP):
@@ -200,6 +231,8 @@ def room_data(db, run, key, now):
         status = "Class just ended"
     else:
         status = "Occupied" if n else "Unoccupied"
+    if flag:
+        flag["status"] = status
     today = sessions(key, now.date())
     classes = college.classes_in_room(room["timetable_room"], now.date()) if room.get("timetable_room") else []
     return {"id":key,"name":room["name"],"type":room["type"],"occupants":n,"equipment":equipment,
@@ -213,7 +246,7 @@ def room_data(db, run, key, now):
 
 
 def campus_series(db, run, now, keys):
-    """Past 24 h actual vs day-ahead prediction, then the next 24 h forecast, with the weekly baseline."""
+    """Past 24 h actual vs reconstructed estimates, then the issued forecast and weekly baseline."""
     past = [now - STEP * n for n in range(95, -1, -1)]
     future = [now + STEP * n for n in range(1, 97)]
     issued = json.loads(db.execute("SELECT series FROM forecasts WHERE run=? AND issue=?", (run, iso(now))).fetchone()[0])
@@ -221,7 +254,7 @@ def campus_series(db, run, now, keys):
     points += [{"time": iso(t), "actual": None, "predicted": 0.0, "baseline": 0.0, "kind": "forecast"} for t in future]
     single = len(keys) == 1
     for key in keys:
-        actual = {r[0]: r[1] for r in db.execute("SELECT time,kw FROM readings WHERE run=? AND room=? AND time>=? AND time<=?",
+        actual = {r[0]: r[1] for r in db.execute("SELECT time,kw FROM simulation_readings WHERE run=? AND room=? AND time>=? AND time<=?",
                                                   (run, key, iso(past[0]), iso(now)))}
         predicted, lags, _ = forecasting.predict(db, run, key, past)
         for i, t in enumerate(past):
@@ -243,7 +276,7 @@ def campus_series(db, run, now, keys):
 
 
 def energy_between(db, run, key, start, end):
-    row = db.execute("SELECT COALESCE(SUM(kw),0)*0.25, COUNT(*), COUNT(kw) FROM readings WHERE run=? AND room=? AND time>? AND time<=?",
+    row = db.execute("SELECT COALESCE(SUM(kw),0)*0.25, COUNT(*), COUNT(kw) FROM simulation_readings WHERE run=? AND room=? AND time>? AND time<=?",
                      (run, key, iso(start), iso(end))).fetchone()
     return round(row[0], 3) if row[1] == row[2] else None
 
@@ -278,7 +311,7 @@ def avoidable_history(db, run, keys, now):
     total = days = 0.0
     for key in keys:
         room = R[key]
-        rows = db.execute("SELECT time,kw,occupants FROM readings WHERE run=? AND room=? AND time<?",
+        rows = db.execute("SELECT time,kw,occupants FROM simulation_readings WHERE run=? AND room=? AND time<?",
                           (run, key, iso(at_minute(now, 0)))).fetchall()
         per_day = {}
         for t, kw_, occ in rows:
@@ -299,10 +332,13 @@ _EXTRAPOLATION = {}
 
 
 def campus_extrapolation(db, run, now):
-    if run not in _EXTRAPOLATION:
-        _EXTRAPOLATION.clear()
-        _EXTRAPOLATION[run] = _campus_extrapolation(db, run, now)
-    return _EXTRAPOLATION[run]
+    cached = _EXTRAPOLATION.get(run)
+    if cached is None:
+        cached = _campus_extrapolation(db, run, now)
+        if len(_EXTRAPOLATION) >= 32:
+            _EXTRAPOLATION.clear()
+        _EXTRAPOLATION[run] = cached
+    return cached
 
 
 def _campus_extrapolation(db, run, now):
@@ -331,10 +367,13 @@ def _campus_extrapolation(db, run, now):
 
 
 def estimates(db, run):
-    rows = db.execute("SELECT r.plans,r.status FROM recommendations r WHERE r.run=? AND r.status IN ('executed','pending')", (run,)).fetchall()
-    executed = sum(json.loads(r["plans"])[0]["saving"] for r in rows if r["status"] == "executed")
-    pending = sum(json.loads(r["plans"])[0]["saving"] for r in rows if r["status"] == "pending")
-    return round(executed, 3), round(pending, 3)
+    rows = db.execute("SELECT r.plans,r.status FROM recommendations r WHERE r.run=? AND r.status IN ('executed','deferred','pending')", (run,)).fetchall()
+    totals = {"approved": 0, "pending": 0}
+    for row in rows:
+        plan = planner.selected_plan(json.loads(row["plans"]))
+        if plan:
+            totals["pending" if row["status"] == "pending" else "approved"] += plan["saving"]
+    return round(totals["approved"], 3), round(totals["pending"], 3)
 
 
 # ---------------------------------------------------------------- dashboard
@@ -348,12 +387,12 @@ def overview_weather(admin=Admin):
 @app.get("/api/overview")
 def overview(admin=Admin):
     with transaction() as db:
-        row = active(db)
+        row = demo_sessions.current(db, admin)
         run,clock = row["id"],row["clock"]
         now = datetime.fromisoformat(clock)
         rooms = [room_data(db,run,k,now) for k in ROOMS]
         midnight = at_minute(now,0)
-        energy = db.execute("""SELECT CASE WHEN COUNT(*) = COUNT(kw) THEN COALESCE(SUM(kw)*0.25,0) END FROM readings WHERE run=? AND time>? AND time<=?""",
+        energy = db.execute("""SELECT CASE WHEN COUNT(*) = COUNT(kw) THEN COALESCE(SUM(kw)*0.25,0) END FROM simulation_readings WHERE run=? AND time>? AND time<=?""",
                             (run,iso(midnight),clock)).fetchone()[0]
         series = db.execute("SELECT series FROM forecasts WHERE run=? AND issue=?", (run,clock)).fetchone()[0]
         saved = db.execute("SELECT SUM(reference_kwh-actual_kwh) FROM savings WHERE run=?", (run,)).fetchone()[0]
@@ -385,11 +424,11 @@ def overview(admin=Admin):
 @app.get("/api/rooms/{key}")
 def room_detail(key: str, admin=Admin):
     with transaction() as db:
-        run = active(db)
+        run = demo_sessions.current(db, admin)
         now = datetime.fromisoformat(run["clock"])
         room = room_data(db,run["id"],key,now)
         room["history"] = [dict(r) for r in db.execute(
-            "SELECT time,kw,occupants,quality,temperature FROM readings WHERE run=? AND room=? ORDER BY time DESC LIMIT 96",
+            "SELECT time,kw,occupants,quality,temperature FROM simulation_readings WHERE run=? AND room=? ORDER BY time DESC LIMIT 96",
             (run["id"],key))][::-1]
         room["series"] = campus_series(db, run["id"], now, [key])
         return room
@@ -400,7 +439,7 @@ def room_detail(key: str, admin=Admin):
 @app.get("/api/forecasting")
 def forecast_view(room: str = "all", admin=Admin):
     with transaction() as db:
-        row = active(db)
+        row = demo_sessions.current(db, admin)
         run, now = row["id"], datetime.fromisoformat(row["clock"])
         keys = list(ROOMS) if room == "all" else [room]
         if any(k not in ROOMS for k in keys):
@@ -447,7 +486,7 @@ def forecast_view(room: str = "all", admin=Admin):
 @app.get("/api/optimization")
 def optimization(admin=Admin):
     with transaction() as db:
-        row = active(db)
+        row = demo_sessions.current(db, admin)
         run, now = row["id"], datetime.fromisoformat(row["clock"])
         pending = []
         for rec in db.execute("SELECT * FROM recommendations WHERE run=? AND status='pending'", (run,)).fetchall():
@@ -457,10 +496,12 @@ def optimization(admin=Admin):
             pending.append(data)
         cases = []
         for key, room in ROOMS.items():
-            n, equipment = state(db, run, key, now)
+            current = room_data(db, run, key, now)
+            n, equipment = current["occupants"], current["equipment"]
             window_end = at_minute(now, 1440) if key == "server-c" else max(now + timedelta(hours=2), now)
             hours = round((window_end - now).total_seconds() / 3600, 2)
-            cases.append({"room": key, "name": room["name"], "occupants": n,
+            cases.append({"room": key, "name": room["name"], "occupants": n, "status": current["status"],
+                          "stage": current["flag"]["stage"] if current["flag"] else None,
                           "protected": [d["label"] for d in equipment if d["essential"]],
                           "plans": planner.assess(room, equipment, n, hours),
                           "actionable": any(p["room"] == key for p in pending)})
@@ -485,7 +526,7 @@ def what_if(room: str = "lab-a", p_return: Optional[float] = Query(None, ge=0, l
     if room not in ROOMS:
         raise HTTPException(404, "Room not found")
     with transaction() as db:
-        row = active(db)
+        row = demo_sessions.current(db, admin)
         run, now = row["id"], datetime.fromisoformat(row["clock"])
         spec = ROOMS[room]
         equipment = [{**d, "current_kw": d["kw"]} for d in spec["equipment"]]
@@ -528,7 +569,7 @@ def campus_schedule(staff: int = Query(1, ge=1, le=10), tariff: float = Query(co
                     tod_surcharge: float = Query(0.0, ge=0, le=1), admin=Admin):
     """Campus-wide switch-off schedule from the OR-Tools model. Read-only."""
     with transaction() as db:
-        row = active(db)
+        row = demo_sessions.current(db, admin)
         return campus_plan.plan(db, row["id"], datetime.fromisoformat(row["clock"]), staff, tariff, penalty, tod_surcharge)
 
 
@@ -539,15 +580,17 @@ _CONSOLIDATION = {}
 def timetable_consolidation(admin=Admin):
     """Proposal: pack lectures into fewer rooms per block and day so whole rooms stay off. Read-only."""
     with transaction() as db:
-        row = active(db)
+        row = demo_sessions.current(db, admin)
         run, now = row["id"], datetime.fromisoformat(row["clock"])
-        if run not in _CONSOLIDATION:
-            _CONSOLIDATION.clear()
+        result = _CONSOLIDATION.get(run)
+        if result is None:
             w = insights.waste_by_cause(db, run, now, days=7)
             rooms = [r for r in w["rooms"] if ROOMS[r["room"]].get("timetable_room") and r["room"] != "cvr-411c"]
             overhead = sum(r["causes"]["before_class"] + r["causes"]["after_hours"] for r in rooms) / (5 * len(rooms)) if rooms else 0.0
-            _CONSOLIDATION[run] = consolidation.plan(overhead)
-        return _CONSOLIDATION[run]
+            result = consolidation.plan(overhead)
+            _CONSOLIDATION.clear()
+            _CONSOLIDATION[run] = result
+        return result
 
 
 _INSIGHTS = {}
@@ -556,15 +599,17 @@ _INSIGHTS = {}
 @app.get("/api/insights")
 def insights_view(admin=Admin):
     with transaction() as db:
-        row = active(db)
+        row = demo_sessions.current(db, admin)
         run, now = row["id"], datetime.fromisoformat(row["clock"])
         key = (run, iso(now), db.execute("SELECT COUNT(*) FROM events WHERE run=?", (run,)).fetchone()[0])
-        if key not in _INSIGHTS:
-            _INSIGHTS.clear()
-            _INSIGHTS[key] = {"run": run, "clock": iso(now), "waste": insights.waste_by_cause(db, run, now),
+        result = _INSIGHTS.get(key)
+        if result is None:
+            result = {"run": run, "clock": iso(now), "waste": insights.waste_by_cause(db, run, now),
                               "anomalies": insights.anomalies(db, run, now), "heatmap": insights.heatmap(db, run, now),
                               "work_orders": insights.work_orders(db, run, now)}
-        return _INSIGHTS[key]
+            _INSIGHTS.clear()
+            _INSIGHTS[key] = result
+        return result
 
 
 @app.get("/api/brick")
@@ -596,8 +641,8 @@ def peak_demand(issued, tariff):
                         "energy charges but not the maximum-demand charge. Peak shaving needs load shifting within class hours.")}
 
 
-def recommendation(db, rid):
-    rec = db.execute("SELECT * FROM recommendations WHERE run=? AND id=?", (active(db)["id"],rid)).fetchone()
+def recommendation(db, rid, admin):
+    rec = db.execute("SELECT * FROM recommendations WHERE run=? AND id=?", (demo_sessions.current(db, admin)["id"],rid)).fetchone()
     if not rec:
         raise HTTPException(404,"Recommendation not found in this run")
     return rec
@@ -606,20 +651,22 @@ def recommendation(db, rid):
 @app.get("/api/recommendations/{rid}")
 def get_recommendation(rid: str, admin=Admin):
     with transaction() as db:
-        return explain(recommendation(db,rid))
+        return explain(recommendation(db,rid,admin))
 
 
 @app.post("/api/recommendations/{rid}/decision")
 def decide(rid: str, cmd: Decision, admin=Admin):
     with transaction(True) as db:
-        return actions.decide(db,recommendation(db,rid),datetime.fromisoformat(active(db)["clock"]),cmd.decision,
+        return actions.decide(db,recommendation(db,rid,admin),datetime.fromisoformat(demo_sessions.current(db, admin)["clock"]),cmd.decision,
                               admin["campus_id"])
 
 
 def history_rows(db, run):
     events = []
-    for event in db.execute("""SELECT e.*,r.room,r.equipment,r.plans,r.horizon FROM events e JOIN recommendations r
-                               ON e.recommendation=r.id WHERE e.run=? ORDER BY e.rowid DESC""",(run,)):
+    for event in db.execute("""SELECT e.*,r.room,r.equipment,r.plans,r.horizon,d.approved_at,d.execute_at,
+                                      d.actor AS approved_by FROM events e JOIN recommendations r
+                               ON e.recommendation=r.id LEFT JOIN deferred_actions d ON d.recommendation=r.id
+                               WHERE e.run=? ORDER BY e.time DESC, e.rowid DESC""",(run,)):
         intervals = [dict(r) for r in db.execute("SELECT * FROM savings WHERE recommendation=? ORDER BY time",
                                                 (event["recommendation"],))]
         for i in intervals:
@@ -627,20 +674,28 @@ def history_rows(db, run):
             i["saved_inr"] = config.impact(i["saved_kwh"])["inr"]
             i["saved_co2_kg"] = config.impact(i["saved_kwh"])["co2_kg"]
         data = {k: event[k] for k in event.keys() if k not in ("plans", "horizon")}
+        plan = planner.selected_plan(json.loads(event["plans"]))
+        data["selected_action"] = plan["action"] if plan else "No valid selection"
+        saving = plan["saving"] if plan else 0
+        data["executed_at"] = event["time"] if event["outcome"] == "executed" else None
+        if event["decision"] == "approve" and not data["approved_at"] and event["outcome"] in ("executed", "kept"):
+            data.update(approved_at=event["time"], approved_by=event["actor"])
         # Savings are measured for each interval up to the recommendation's horizon.
         expected = max(0, int((datetime.fromisoformat(event["horizon"]) - datetime.fromisoformat(event["time"])) // STEP))
+        if event["outcome"] != "executed":
+            expected = 0
         events.append({**data, "room_name": ROOMS[event["room"]]["name"], "intervals":intervals, "expected_intervals": expected,
-                       "estimated_kwh": json.loads(event["plans"])[0]["saving"],
+                       "estimated_kwh": saving,
                        "saved_kwh":round(sum(r["reference_kwh"]-r["actual_kwh"] for r in intervals),3),
                        "saved":config.impact(sum(r["reference_kwh"]-r["actual_kwh"] for r in intervals)),
-                       "estimated":config.impact(json.loads(event["plans"])[0]["saving"])})
+                       "estimated":config.impact(saving)})
     return events
 
 
 @app.get("/api/actions")
 def history(admin=Admin):
     with transaction() as db:
-        return history_rows(db, active(db)["id"])
+        return history_rows(db, demo_sessions.current(db, admin)["id"])
 
 
 # ---------------------------------------------------------------- college records
@@ -659,7 +714,7 @@ def timetable(department: Optional[str] = None, semester: Optional[int] = None, 
     rows = college.filter_timetable(department, semester, section, room, weekday, on, q)
     message = None
     if ctx and not ctx["covered"]:
-        message = "No verified published calendar is imported for this date, so the timetable may not apply."
+        message = "No verified calendar is available for this date. Clear the date to view the recurring timetable."
     elif ctx and not ctx["instructional"]:
         message = "No classes are expected on this date: " + (ctx["holiday"] or "outside the term or a Sunday") + "."
     all_rows = college.timetable()
@@ -691,6 +746,7 @@ def step(db, run, start):
     sample(db,run,start)
     actions.measure(db,run,start,end)
     actions.expire(db,run,end)
+    actions.execute_due(db,run,end)
     scan(db,run,end)
     forecasting.save(db,run,end)
     return end
@@ -699,7 +755,7 @@ def step(db, run, start):
 @app.post("/api/simulation/advance")
 def advance(cmd: ClockCommand, admin=Admin):
     with transaction(True) as db:
-        run,start = check_clock(db,cmd)
+        run,start = check_clock(db,cmd,admin)
         return {"run":run,"clock":step(db,run,start).isoformat()}
 
 
@@ -712,7 +768,7 @@ def jump(cmd: JumpCommand, admin=Admin):
     """Advance 15 minutes at a time to a later clock time today (or tomorrow if it has passed), at most 24 hours."""
     hour, minute = map(int, cmd.until.split(":"))
     with transaction(True) as db:
-        run,now = check_clock(db,cmd)
+        run,now = check_clock(db,cmd,admin)
         target = now.replace(hour=hour, minute=minute - minute % 15, second=0, microsecond=0)
         if target <= now: target += timedelta(days=1)
         while now < target:
@@ -725,12 +781,13 @@ def jump(cmd: JumpCommand, admin=Admin):
 @app.post("/api/simulation/occupancy")
 def occupancy(cmd: OccupancyCommand, admin=Admin):
     with transaction(True) as db:
-        run,now = check_clock(db,cmd)
+        run,now = check_clock(db,cmd,admin)
         if cmd.room not in ROOMS or cmd.occupants > ROOMS[cmd.room]["capacity"]:
             raise HTTPException(422,"Invalid room or occupant count")
-        db.execute("INSERT OR REPLACE INTO overrides VALUES (?,?,?)",(run,cmd.room,cmd.occupants))
+        db.execute("""INSERT INTO overrides VALUES (?,?,?)
+                   ON CONFLICT(run,room) DO UPDATE SET occupants=excluded.occupants""",(run,cmd.room,cmd.occupants))
         if cmd.occupants:
-            for rec in db.execute("SELECT * FROM recommendations WHERE run=? AND room=? AND status='pending'",
+            for rec in db.execute("SELECT * FROM recommendations WHERE run=? AND room=? AND status IN ('pending','deferred')",
                                   (run,cmd.room)).fetchall():
                 actions.record(db,rec,now,"invalidate","blocked",
                                "An occupant returned before execution (simulated occupancy event). Shutdown cancelled.","system")
@@ -740,8 +797,8 @@ def occupancy(cmd: OccupancyCommand, admin=Admin):
 @app.post("/api/simulation/reset")
 def restart(cmd: ClockCommand, admin=Admin):
     with transaction(True) as db:
-        check_clock(db,cmd)
-        return reset(db)
+        check_clock(db,cmd,admin)
+        return demo_sessions.begin(db, admin['token'], auth.now())
 
 
 # ---------------------------------------------------------------- ingestion (devices and admins)
@@ -775,12 +832,12 @@ async def ingest_readings(request: Request):
 @app.get("/api/data-quality")
 def data_quality(admin=Admin):
     with transaction() as db:
-        run = active(db)
-        sim = db.execute("""SELECT COUNT(*), SUM(kw IS NULL), SUM(quality != 'complete') FROM readings WHERE run=?""",
+        run = demo_sessions.current(db, admin)
+        sim = db.execute("""SELECT COUNT(*), SUM(CASE WHEN kw IS NULL THEN 1 ELSE 0 END), SUM(CASE WHEN quality != 'complete' THEN 1 ELSE 0 END) FROM simulation_readings WHERE run=?""",
                          (run["id"],)).fetchone()
         per_room = {r[0]: r for r in db.execute(
-            """SELECT room, COUNT(*), MIN(time), MAX(time), SUM(kw IS NULL), SUM(quality != 'complete'),
-                      SUM(occupants IS NULL) FROM readings WHERE run=? GROUP BY room""", (run["id"],))}
+            """SELECT room, COUNT(*), MIN(time), MAX(time), SUM(CASE WHEN kw IS NULL THEN 1 ELSE 0 END), SUM(CASE WHEN quality != 'complete' THEN 1 ELSE 0 END),
+                      SUM(CASE WHEN occupants IS NULL THEN 1 ELSE 0 END) FROM simulation_readings WHERE run=? GROUP BY room""", (run["id"],))}
         rooms = []
         for key, room in ROOMS.items():
             r = per_room.get(key)

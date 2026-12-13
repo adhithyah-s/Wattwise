@@ -44,6 +44,15 @@ def rooms(setup):
     return {r["room"] for r in csv.DictReader(io.StringIO(setup["datasets"]["rooms"].strip().lstrip("\ufeff")))}
 
 
+def check_capacity(setup, room, occupants):
+    rows = csv.DictReader(io.StringIO(setup["datasets"]["rooms"].strip().lstrip("\ufeff")))
+    capacity = next((int(r["capacity"]) for r in rows if r["room"] == room), None)
+    if capacity is None:
+        raise HTTPException(404, "Unknown room.")
+    if occupants is not None and occupants > capacity:
+        raise HTTPException(422, "Occupants exceed room capacity. Check the count or update the room.")
+
+
 class Sample(BaseModel):
     interval_end: AwareDatetime
     kw: float | None = Field(default=None,ge=0,allow_inf_nan=False)
@@ -56,7 +65,8 @@ def connect(owner,room):
         initialize(db)
         setup = json.loads(db.execute("SELECT setup FROM analyst_accounts WHERE campus_id=?",(owner,)).fetchone()[0])
         if room not in rooms(setup): raise HTTPException(404,"Unknown room.")
-        db.execute("INSERT OR REPLACE INTO campus_devices VALUES (?,?,?)",(owner,room,digest(token)))
+        db.execute("""INSERT INTO campus_devices VALUES (?,?,?)
+                   ON CONFLICT(owner,room) DO UPDATE SET digest=excluded.digest""",(owner,room,digest(token)))
     return {"key":token}
 
 
@@ -65,6 +75,9 @@ def receive(key, sample):
         initialize(db)
         device=db.execute("SELECT owner,room FROM campus_devices WHERE digest=?",(digest(key),)).fetchone()
         if not device: raise HTTPException(401,"Invalid room key.")
+        if sample.occupants is not None:
+            setup = json.loads(db.execute("SELECT setup FROM analyst_accounts WHERE campus_id=?", (device["owner"],)).fetchone()[0])
+            check_capacity(setup, device["room"], sample.occupants)
         stamp=sample.interval_end.astimezone(timezone.utc)
         if sample.kw is None and sample.occupants is None:
             raise HTTPException(422,"Supply kw, occupants, or both.")
@@ -89,7 +102,7 @@ def manual(owner,room,occupants,kw=None):
     with transaction(True) as db:
         initialize(db)
         setup=json.loads(db.execute("SELECT setup FROM analyst_accounts WHERE campus_id=?",(owner,)).fetchone()[0])
-        if room not in rooms(setup): raise HTTPException(404,"Unknown room.")
+        check_capacity(setup, room, occupants)
         if kw is None:
             db.execute("""INSERT INTO campus_manual VALUES (?,?,?,?,?,?) ON CONFLICT(owner,room,stamp)
                 DO UPDATE SET occupants=excluded.occupants,entered=excluded.entered""",
@@ -183,7 +196,8 @@ def weather(key):
             if prev and datetime.fromisoformat(prev["checked"]) > now()-timedelta(minutes=2 if prev["failed"] else 15):
                 return json.loads(prev["payload"]),bool(prev["failed"])
             payload=json.loads(prev["payload"]) if prev else {}
-            db.execute("INSERT OR REPLACE INTO campus_weather VALUES(?,?,?,?)",(key,now().isoformat(),json.dumps(payload),1))
+            db.execute("""INSERT INTO campus_weather VALUES(?,?,?,?)
+                   ON CONFLICT(location) DO UPDATE SET checked=excluded.checked, payload=excluded.payload, failed=excluded.failed""",(key,now().isoformat(),json.dumps(payload),1))
     except HTTPException as e:
         if e.status_code != 409: raise
         with transaction() as db:
@@ -207,6 +221,9 @@ def weather(key):
     try:
         with transaction(True) as db:
             db.execute("UPDATE campus_weather SET payload=?,failed=0 WHERE location=?",(json.dumps(payload),key))
+            if os.getenv("WATTWISE_HOSTED") != "1":
+                from .weather_model import capture
+                capture(db, key, now(), result["hourly"])
     except HTTPException as e:
         if e.status_code != 409: raise
     return payload,False

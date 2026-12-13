@@ -225,7 +225,7 @@ def quantile_models():
 
 def lag_series(db, run, key, targets):
     past = {r[0]: r[1] for r in db.execute(
-        "SELECT time,kw FROM readings WHERE run=? AND room=? AND time BETWEEN ? AND ?",
+        "SELECT time,kw FROM simulation_readings WHERE run=? AND room=? AND time BETWEEN ? AND ?",
         (run,key,(targets[0]-WEEK).isoformat(),(targets[-1]-WEEK).isoformat()))}
     return [past.get((t-WEEK).isoformat()) for t in targets]
 

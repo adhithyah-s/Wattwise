@@ -27,8 +27,8 @@ export default function DataQuality({revision, act, busy}) {
           <button className="primary" disabled={busy} onClick={() => act('/data-quality/sample', {}, 'Sample device data loaded.')}>Load sample device data</button></div>}
     </Card>
     {d.ingested.recent_quarantine.length > 0 && <Card title="Recently rejected rows">
-      <div className="scroll"><table><thead><tr><th>Received</th><th>Source</th><th>Row</th><th>Reason</th><th>Raw</th></tr></thead><tbody>
-        {d.ingested.recent_quarantine.map((q, i) => <tr key={i}><td>{stamp(q.received)}</td><td>{q.source}</td><td>{q.row}</td><td>{q.reason}</td><td><code>{q.raw}</code></td></tr>)}</tbody></table></div>
+      <div className="scroll"><table><thead><tr><th>Received</th><th>Source</th><th>Row</th><th>Reason</th><th>Room</th></tr></thead><tbody>
+        {d.ingested.recent_quarantine.map((q, i) => <tr key={i}><td>{stamp(q.received)}</td><td>{q.source}</td><td>{q.row}</td><td>{q.reason}</td><td><code>{q.room || '—'}</code></td></tr>)}</tbody></table></div>
     </Card>}
   </>}</Loader>;
 }

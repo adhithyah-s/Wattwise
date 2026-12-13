@@ -47,6 +47,12 @@ class GuidedSetup(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.api.headers["X-CSRF-Token"] = response.json()["csrf"]
 
+    def decision(self, choice="switched_off"):
+        flag = self.occupancy()[1]["flags"][0]
+        return {"room": flag["room"], "decision": choice,
+                "interval_end": flag["interval_end_utc"], "reading_revision": flag["reading_revision"],
+                "equipment": [d["equipment"] for d in flag["switch_off"]] if choice == "switched_off" else []}
+
     def occupancy(self, room="lab-1"):
         data = self.api.get("/api/account/workspace").json()
         return next(s for s in data["signals"] if s["room"] == room and s["signal"] == "Occupancy (people)"), data
@@ -149,7 +155,7 @@ class WorkspaceViews(GuidedSetup):
             self.clock.return_value = at(17, minute)
             self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 2.2})
         self.clock.return_value = at(17, 21)
-        decision = {"room": "lab-1", "decision": "dismissed"}
+        decision = self.decision("dismissed")
         self.assertEqual(self.api.post("/api/account/actions", json=decision).status_code, 200)
         _, data = self.occupancy()
         self.assertEqual(data["waste_week"][0]["kwh"], 0.5)
@@ -267,8 +273,7 @@ class ForecastAndActions(GuidedSetup):
             self.clock.return_value = at(17, minute)
             self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": kw})
             if minute < 30:
-                self.assertEqual(self.api.post("/api/account/actions", json={
-                    "room": "lab-1", "decision": "switched_off"}).status_code, 200)
+                self.assertEqual(self.api.post("/api/account/actions", json=self.decision()).status_code, 200)
         data = self.occupancy()[1]
         self.assertEqual(sum(a["intervals"] for a in data["actions"]), 2)
         self.assertEqual(data["savings"]["measured_kwh"], 0.5)
@@ -277,7 +282,9 @@ class ForecastAndActions(GuidedSetup):
         self.register()
         self.clock.return_value = at(17)
         self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 2.2})
-        done = self.api.post("/api/account/actions", json={"room": "lab-1", "decision": "switched_off", "equipment": ["Workstations"]})
+        payload = self.decision()
+        self.assertEqual(payload["equipment"], ["Workstations"])
+        done = self.api.post("/api/account/actions", json=payload)
         self.assertEqual(done.status_code, 200, done.text)
         self.clock.return_value = at(17, 30)
         self.api.post("/api/account/rooms/count", json={"room": "lab-1", "occupants": 0, "kw": 0.2})
@@ -285,4 +292,4 @@ class ForecastAndActions(GuidedSetup):
         action, = data["actions"]
         self.assertEqual((action["status"], action["measured_kwh"]), ("Measuring", 0.5))
         self.assertEqual(data["savings"]["measured_kwh"], 0.5)
-        self.assertEqual(self.api.post("/api/account/actions", json={"room": "lab-1", "decision": "switched_off"}).status_code, 409)
+        self.assertEqual(self.api.post("/api/account/actions", json=payload).status_code, 409)

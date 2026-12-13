@@ -42,18 +42,19 @@ function Plans({d, act, busy}) {
   return <>
     {d.pending.length ? d.pending.map(rec => <Recommendation key={rec.id} rec={rec} act={act} busy={busy}/>) :
       <Card title="No action awaiting approval">
-        <p>A recommendation appears after the detector sees two consecutive complete intervals with zero occupancy and load above the idle threshold after scheduled use. Use “Jump to a demo case” in the bar above: 13:00 IST for the BMSIT lab CVR 411C and Room 402, or 16:30 IST for Computer Lab A.</p>
+        <p>A shutdown needs two complete empty intervals above idle after scheduled use, eligible equipment and a plan that saves energy. Use “Jump to a demo case” in the bar above: 13:00 IST for the BMSIT lab CVR 411C and Room 402, or 16:30 IST for Computer Lab A.</p>
         {d.history[0] && <p>Latest decision: <b>{d.history[0].room_name}</b> · <Status value={d.history[0].outcome}/> · {d.history[0].reason} <a href="#/optimization/history">Open action history →</a></p>}
       </Card>}
-    <Card title="Exclusion list: rooms and equipment the planner will not switch off" aside={<span className="muted">Checked against every room right now</span>}>
+    <Card title="Rooms without a pending approval" aside={<span className="muted">Checked against every room right now</span>}>
       <div className="scroll"><table className="readable"><thead><tr><th>Room</th><th>People</th><th>Protected loads</th><th>Decision</th><th>Why</th></tr></thead><tbody>
         {d.cases.filter(c => !c.actionable).map(c => {
           const why = [...new Set(c.plans.flatMap(p => p.constraints))];
+          const decision = (c.stage || c.status === 'Check meter') ? c.status : 'Keep running';
           return <tr key={c.room}><td><a href={'#/dashboard/room/' + c.room}>{c.name}</a></td><td>{c.occupants}</td><td>{c.protected.join(', ') || 'None'}</td>
-            <td><span className="status good status-centered">Keep running</span></td><td>{why.join('; ') || 'Nothing to save right now'}</td></tr>;
+            <td><span className="status good status-centered">{decision}</span></td><td>{c.stage || why.join('; ') || 'No shutdown recommended'}</td></tr>;
         })}
       </tbody></table></div>
-      <p className="muted small">For each room the planner compared keep running, defer 15 min and shut down now. Only "keep running" was feasible. Occupied rooms keep their services, and essential equipment (servers, cooling, networking, room services) is on the exclusion list: it is never switched, whatever the saving. Equipment without a shutdown permission is monitor-only.</p>
+      <p className="muted small">For each room the planner compared keep running, defer 15 min and shut down now. A shutdown requires fresh evidence and approval. Occupied rooms keep their services, and essential equipment (servers, cooling, networking, room services) is on the exclusion list: it is never switched, whatever the saving. Equipment without a shutdown permission is monitor-only.</p>
     </Card>
   </>;
 }
@@ -109,7 +110,7 @@ function History({d}) {
   if (!d.history.length) return <Card title="No decisions yet"><p>Approvals, rejections, expiries and blocked actions for the current run appear here, each with its interval-level savings.</p></Card>;
   return d.history.map(e => <Card key={e.recommendation} title={e.room_name + ' · ' + e.equipment} aside={<Status value={e.outcome}/>}>
     <p>{e.reason}</p>
-    <p className="muted small">{stamp(e.time)} · actor {e.actor} · decision {e.decision} · action ID <code>{e.recommendation.slice(0, 8)}</code></p>
+    <p className="muted small">{stamp(e.time)} · {e.selected_action}{e.execute_at && ' · approved ' + time(e.approved_at) + ' IST'} · actor {e.actor} · decision {e.decision} · action ID <code>{e.recommendation.slice(0, 8)}</code></p>
     {e.outcome === 'executed' && <>
       <div className="stats compact">
         <Stat label="Estimated (up front)" value={fmt(e.estimated_kwh)} unit="kWh" note={impact(e.estimated)}/>
@@ -134,12 +135,15 @@ function Headline({d, act, busy}) {
   const rec = d.pending[0];
   if (!rec) {
     const last = d.history[0];
+    const deferred = d.cases.some(c => c.status === 'Deferred');
+    const monitoring = d.cases.some(c => c.stage || c.status === 'Check meter');
     return <section className="headline calm" aria-label="Current recommendation">
-      <h2 className="headline-text">No action required. Every room is in use, protected or already at idle load.</h2>
+      <h2 className="headline-text">{deferred ? 'Shutdown scheduled. Occupancy and meter checks will run again.' :
+        monitoring ? 'Monitoring room demand. No approval needed now.' : 'No action awaiting approval.'}</h2>
       {last && <p className="headline-sub">Last decision: {last.room_name}, {last.equipment} <Status value={last.outcome}/></p>}
     </section>;
   }
-  const plan = rec.plans.find(p => p.selected) || rec.plans[0];
+  const plan = rec.plans.find(p => p.action === rec.selected_action);
   const equip = (rec.evidence.equipment.find(e => e.id === rec.equipment) || {}).label || rec.equipment;
   const [verb, when] = VERB[plan.action] || [plan.action, ''];
   const readings = rec.evidence.readings;
@@ -149,11 +153,11 @@ function Headline({d, act, busy}) {
     <p className="eyebrow"><span className="status info">Awaiting approval</span> Expires {time(rec.expiry)} IST</p>
     <h2 className="headline-text">{verb} {equip.toLowerCase()} in {rec.room_name} {when}</h2>
     <dl className="headline-nums">
-      <div><dt>Energy saved</dt><dd>{fmt(plan.saving, 1)} <small>kWh</small></dd></div>
-      <div><dt>Cost saved</dt><dd>{inr(plan.impact.inr)}</dd></div>
+      <div><dt>Potential savings</dt><dd>{fmt(plan.saving, 1)} <small>kWh</small></dd></div>
+      <div><dt>Estimated value</dt><dd>{inr(plan.impact.inr)}</dd></div>
       <div><dt>Likely range</dt><dd>{rec.saving_range ? fmt(rec.saving_range.low_kwh, 1) + '–' + fmt(rec.saving_range.high_kwh, 1) : '–'} <small>kWh</small></dd></div>
       <div><dt>Comfort impact</dt><dd>{(plan.comfort_impact || {}).rating || '–'} <small>{fmt(plan.expected_comfort_minutes, 1)} min</small></dd></div>
-      <div><dt>Emissions avoided</dt><dd>{fmt(plan.impact.co2_kg, 1)} <small>kg CO₂</small></dd></div>
+      <div><dt>Potential CO₂ cut</dt><dd>{fmt(plan.impact.co2_kg, 1)} <small>kg CO₂</small></dd></div>
       <div><dt>Horizon</dt><dd>{time(rec.horizon)} <small>IST</small></dd></div>
     </dl>
     <div className="decide">
@@ -219,7 +223,7 @@ function WhatIf({revision}) {
         </div>
         {d && <div className="stats compact">
           <Stat label="Avoidable energy" value={fmt(d.campus.annual_kwh, 0)} unit="kWh/yr" note={fmt(d.campus.annual_co2_kg / 1000, 1) + ' t CO₂ a year'}/>
-          <Stat label="Energy-charge saving" value={inr(d.campus.annual_inr)} unit="/yr" note={'at ₹' + fmt(v.tariff, 1) + '/kWh, ' + d.campus.teaching_days_per_year + ' teaching days'}/>
+          <Stat label="Estimated energy savings" value={inr(d.campus.annual_inr)} unit="/yr" note={'at ₹' + fmt(v.tariff, 1) + '/kWh, ' + d.campus.teaching_days_per_year + ' teaching days'}/>
           <Stat label="Payback" value={d.campus.payback_months == null ? '–' : fmt(d.campus.payback_months, 1)} unit="months" note={'kit cost ' + inr(d.campus.kit_total_inr)}/>
         </div>}
         <p className="muted small">Bengaluru's mild climate means most teaching rooms run lights, fans and computers rather than air-conditioning, so switching off after class is the main lever here. {d && d.sources.kit}</p>

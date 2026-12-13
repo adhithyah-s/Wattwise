@@ -174,9 +174,9 @@ function Forecast({d}) {
   const partial = covered.length < d.forecast_rooms.length;
   const weekly = covered.length - modelled.length;
   if (!d.forecast_series.length) return <section className="card"><h2>More meter readings needed</h2>
-    <p>Each room needs 192 quarter-hour power readings (two full days) for a model. A complete set of matching intervals from last week can provide a baseline sooner.</p>
+    <p>Each model needs 192 consecutive quarter-hour readings through the latest campus reading. A complete set of matching intervals from last week can provide a baseline sooner.</p>
     <p>Upload older readings under <a href="#/setup">Campus data</a> or connect your meters. The forecast appears automatically.</p></section>;
-  const start = d.history.last;
+  const start = d.forecast_issued;
   const series = [{key: 'model', label: partial ? 'Forecast (covered rooms)' : 'Forecast (all rooms)', color: '#257de0'}];
   if (modelled.length && d.forecast_series.some(p => p.baseline != null))
     series.push({key: 'baseline', label: 'Same time last week', color: '#f47230', dash: true});
@@ -204,41 +204,49 @@ function Forecast({d}) {
 function Optimize({d, refresh}) {
   const c = useClock(d.setup.timezone);
   const [busy, setBusy] = useState(''), [error, setError] = useState('');
+  const hasReadings = d.actions.some(a => a.intervals > 0);
   const week = d.waste_week.filter(w => w.kwh > 0);
   const weekTotal = week.reduce((a, w) => a + w.kwh, 0);
   async function decide(f, decision) {
     setBusy(f.room); setError('');
-    try { await request('/account/actions', {room: f.room, decision, equipment: f.switch_off.map(s => s.equipment)}); await refresh(); }
-    catch (e) { setError(e.message); } finally { setBusy(''); }
+    try {
+      await request('/account/actions', {room: f.room, decision, interval_end: f.interval_end_utc,
+        reading_revision: f.reading_revision, equipment: decision === 'switched_off' ? f.switch_off.map(s => s.equipment) : []});
+      await refresh();
+    } catch (e) {
+      setError(e.message);
+      if (e.status === 409) await refresh().catch(err => setError(err.message));
+    } finally { setBusy(''); }
   }
   return <>
     {error && <p role="alert" className="message bad">{error}</p>}
     <div className="stats">
-      <div className="stat"><span className="stat-label">Measured savings</span><span className="stat-value">{fmt(d.savings.measured_kwh, 2)}<small> kWh</small></span>
-        <span className="stat-note">{inr(d.savings.measured_inr)} · {co2(d.savings.measured_co2_kg)}</span></div>
+      <div className="stat"><span className="stat-label">Net meter savings (est.)</span><span className="stat-value">{hasReadings ? fmt(d.savings.measured_kwh, 2) : '—'}<small> kWh</small></span>
+        <span className="stat-note">{hasReadings ? inr(d.savings.measured_inr) + ' · ' + co2(d.savings.measured_co2_kg) : 'No complete follow-up readings yet'}</span></div>
       <div className="stat"><span className="stat-label">Switch-offs recorded</span><span className="stat-value">{d.actions.filter(a => a.decision === 'switched_off').length}</span>
         <span className="stat-note">{d.actions.filter(a => a.status === 'Measuring' || a.status.startsWith('Waiting')).length} still being measured</span></div>
       <div className="stat"><span className="stat-label">Waste in the last 7 days</span><span className="stat-value">{fmt(weekTotal, 1)}<small> kWh</small></span><span className="stat-note">{inr(weekTotal * d.setup.tariff)}</span></div>
     </div>
     {d.flags.length ? d.flags.map(f => <section key={f.room} className="card flag-card">
       <div className="card-head"><h2>{f.name} · {f.action ? 'Reviewed reading' : f.occupancy_source === 'Timetable estimate' ? 'Estimated empty' : 'Zero people reported'}</h2>
-        {f.action ? <span className="status good">{f.action.decision === 'dismissed' ? 'Marked not waste' : 'Switch-off recorded'}</span> : <span className="status warn">Act now</span>}</div>
+        {f.action ? <span className="status good">{f.action.decision === 'dismissed' ? 'Marked not waste' : 'Switch-off recorded'}</span> : <span className="status warn">{f.switch_off.length ? 'Act now' : 'Review only'}</span>}</div>
       <p className="lede-sm"><b>{fmt(f.kw, 2)} kW</b> at {c.time(f.interval_end)}, against an idle level of {fmt(f.idle_kw, 2)} kW. That extra {fmt(f.excess_kw, 2)} kW costs about <b>{inr(f.hourly_inr)} every hour</b>.</p>
       {!f.action && (f.switch_off.length ? <p>Check the room and confirm what is running before switching off {f.switch_off.map(s => s.equipment + ' (' + fmt(s.kw, 2) + ' kW)').join(', ')}. Always-on equipment stays on.</p> :
         <p className="small muted">No switchable equipment is listed for this room. Check the inventory under Campus data.</p>)}
       <p className="small muted">No class is scheduled now{d.rooms_now.find(r => r.room === f.room)?.has_schedule ? '' : ' (this room has no schedule)'}. Occupancy source · {f.occupancy_source}. Estimated excess in the recorded interval · {fmt(f.potential_kwh, 2)} kWh, {inr(f.potential_inr)}, {co2(f.potential_co2_kg)}.</p>
-      {f.action ? <p className="small">Recorded at {c.time(f.action.decided)}. {f.action.decision === 'switched_off' ? 'Savings are measured from the next readings until ' + c.time(f.action.until) + '.' : ''}</p> :
-        <div className="flag-actions"><button className="primary" disabled={!!busy} onClick={() => decide(f, 'switched_off')}>{busy === f.room ? 'Saving…' : 'I switched it off'}</button>
+      {f.action ? <p className="small">Recorded at {c.time(f.action.decided)}. {f.action.decision === 'switched_off' ? 'Full intervals are compared until ' + c.time(f.action.until) + '.' : ''}</p> :
+        <div className="flag-actions"><button className="primary" disabled={!!busy || !f.switch_off.length} onClick={() => decide(f, 'switched_off')}>{busy === f.room ? 'Saving…' : 'I switched it off'}</button>
           <button disabled={!!busy} onClick={() => decide(f, 'dismissed')}>Not waste (keep it on)</button>
           <span className="small muted">WattWise can’t switch equipment itself. Switch it off in the room, then record it here to measure the saving.</span></div>}
     </section>) : <section className="card"><h2>Nothing to switch off right now</h2>
       <p>A room shows up here when it is outside its class schedule (or on a holiday), nobody is in it, and its latest power reading, from the last 30 minutes, is more than 0.15 kW above its idle level.</p>
       <ul className="small">{d.rooms_now.map(r => <li key={r.room}><b>{r.name}</b>: {r.status.toLowerCase()}{r.kw == null ? ' (send a power reading to check this room)' : ''}{!r.has_schedule ? ', no schedule' : r.class_now ? ', class in progress' : ''}</li>)}</ul></section>}
     <section className="card"><h2>Action history</h2>
-      <Table head={['Recorded', 'Room', 'Decision', 'Equipment', 'Measured saving', 'Status']} empty="Nothing recorded yet. When a room is flagged, switch the equipment off and press “I switched it off”."
+      <Table head={['Recorded', 'Room', 'Decision', 'Equipment', 'Net savings (est.)', 'Status']} empty="Nothing recorded yet. When a room is flagged, switch the equipment off and press “I switched it off”."
         rows={d.actions.map(a => [c.stamp(a.decided), a.name, a.decision === 'switched_off' ? 'Switched off' : 'Not waste', a.equipment.join(', ') || '—',
-          a.decision === 'switched_off' ? fmt(a.measured_kwh, 2) + ' kWh · ' + inr(a.measured_inr) : '—', a.status])}/>
-      <p className="small muted">Savings use the drop from pre-action power in each following 15-minute reading. Measurement stops at the next class, another switch-off in that room or four hours, whichever comes first.</p></section>
+          a.intervals ? fmt(a.measured_kwh, 2) + ' kWh · ' + inr(a.measured_inr) : '—',
+          a.status + (a.missing_intervals ? ' · ' + a.missing_intervals + ' missing' : '')])}/>
+      <p className="small muted">Estimates compare full 15-minute intervals with pre-action power. Increases reduce savings. Missing intervals are excluded. Measurement ends at the next class, switch-off or four hours. Other changes in demand may affect the estimate.</p></section>
     <section className="card"><div className="card-head"><h2>Waste in the last 7 days</h2><span className="muted small">{fmt(weekTotal, 1)} kWh · {inr(weekTotal * d.setup.tariff)} · {co2(weekTotal * d.setup.emissions)}</span></div>
       <p className="small muted">Includes intervals more than 0.15 kW above idle outside scheduled use with zero reported or estimated occupants. Excludes intervals marked as not waste.</p>
       {week.length ? <>

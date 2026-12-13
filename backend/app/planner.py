@@ -18,6 +18,13 @@ PLANS = [("Shut down now", 0, "Switch off eligible equipment at this interval bo
          ("Keep running", None, "Original schedule. No change to equipment.")]
 
 
+def selected_plan(plans):
+    """Use the stored selection even if the list has been reordered for display."""
+    selected = [plan for plan in plans if plan.get("selected")]
+    if len(selected) == 1 and selected[0].get("feasible"):
+        return selected[0]
+
+
 def return_profile(p_return, n, early_share=None):
     """Probability that the first return happens in each interval. Constant hazard by default;
     `early_share` puts that share of the return probability in the first interval."""
@@ -111,7 +118,8 @@ def compare(equipment, device, hours, p_return=0.0, early_share=None, tariff=Non
                             "Protected and kept on: " + (", ".join(kept) or "none"),
                             "Room must remain unoccupied; any occupant blocks execution",
                             "Backend revalidates evidence freshness and expiry at approval"]}, tariff, penalty))
-    plans.sort(key=lambda plan: (plan["expected_cost_inr"], plan["kwh"]))
+    # A delay that reaches the end of the horizon is equivalent to keeping the load on.
+    plans.sort(key=lambda plan: (plan["expected_cost_inr"], plan["kwh"], plan["action"] != "Keep running"))
     best = plans[0]
     best["selected"] = True
     best["why"] = (f"Lowest expected cost among feasible plans over the same {hours:.2f} h horizon "

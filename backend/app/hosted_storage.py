@@ -18,25 +18,32 @@ SEED = Path(__file__).with_name("seed.sqlite3.gz")
 
 # A warm serverless instance keeps the last snapshot it saw. The etag check below still runs on every
 # request, so a cached copy is only reused while it is the current version.
-_last = {"etag": None, "packed": None}
+_last = (None, None)  # replace the version and bytes together
 
 
 def load_snapshot(client):
+    global _last
     metadata = client.get(BLOB_API, params={"url": OBJECT_NAME})
     if metadata.status_code == 404:
         return SEED.read_bytes(), None
     metadata.raise_for_status()
     item = metadata.json()
-    if item.get("etag") and item["etag"] == _last["etag"]:
-        return _last["packed"], item["etag"]
+    version, packed = _last
+    if item.get("etag") and item["etag"] == version:
+        return packed, version
     url = item["url"]
     target = urlsplit(url)
     if target.scheme != "https" or not (target.hostname or "").endswith(".private.blob.vercel-storage.com"):
         raise RuntimeError("Invalid private store URL")
     response = client.get(url, params={"cache": "0"})
     response.raise_for_status()
+    # A concurrent writer may commit between the metadata and content reads.
+    # Never publish bytes under another version or use it to authorize a write.
     etag = item.get("etag") or response.headers["etag"]
-    _last.update(etag=etag, packed=response.content)
+    body_etag = response.headers.get("etag")
+    if body_etag and body_etag.strip('"') != etag.strip('"'):
+        raise HTTPException(409, "The simulation changed while loading. Refresh and try again.")
+    _last = (etag, response.content)
     return response.content, etag
 
 
@@ -71,13 +78,16 @@ def cloud_transaction(write):
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     db.execute(statement)
+            if write:
+                from .ingestion import redact_legacy
+                redact_legacy(db)
             if write and db.execute("PRAGMA user_version").fetchone()[0] < 1:
                 from .main import reset
                 from .simulator import ROOMS
                 from .storage import active
                 run = active(db)
                 rooms = {row[0] for row in db.execute(
-                    "SELECT DISTINCT room FROM readings WHERE run=?", (run["id"],)
+                    "SELECT DISTINCT room FROM simulation_readings WHERE run=?", (run["id"],)
                 )} if run else set()
                 if rooms != set(ROOMS):
                     reset(db)

@@ -8,7 +8,7 @@ def explain(rec):
     data = dict(rec)
     data["evidence"] = proof = json.loads(data["evidence"])
     data["plans"] = plans = json.loads(data["plans"])
-    best = plans[0]
+    best = planner.selected_plan(plans) or next(p for p in plans if p["action"] == "Keep running")
     data["selected_action"] = best["action"]
     data["estimated_kwh"] = best["saving"]
     last = proof["readings"][-1]

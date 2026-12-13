@@ -5,12 +5,12 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from backend.app import auth
+from backend.app import auth, hosted_storage
 from backend.app.main import app
 from backend.app.storage import transaction
 
@@ -55,6 +55,43 @@ class SessionWrites(unittest.TestCase):
             return real(write)
         with patch.object(auth, "transaction", conflicting):
             self.assertEqual(self.api.get("/api/auth/session").status_code, 200)
+
+
+class SnapshotTransport(unittest.TestCase):
+    """In-memory transport doubles only. No external store or credentials."""
+
+    def setUp(self):
+        self.enterContext(patch.object(hosted_storage, "_last", (None, None)))
+        self.client = Mock()
+
+    def load(self, version, content, response_version):
+        metadata = Mock()
+        metadata.json.return_value = {"url": "https://example.private.blob.vercel-storage.com/test",
+                                      "etag": version}
+        self.client.get.side_effect = [metadata, Mock(content=content, headers={"etag": response_version})]
+        return hosted_storage.load_snapshot(self.client)
+
+    def test_duplicate_read_and_concurrent_version_change(self):
+        self.assertEqual(self.load("v1", b"old", '"v1"'), (b"old", "v1"))
+        self.assertEqual(self.load("v1", b"ignored", "v2"), (b"old", "v1"))
+        self.assertEqual(self.client.get.call_count, 3)
+        with self.assertRaises(HTTPException) as raised:
+            self.load("v2", b"new", "v3")
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(hosted_storage._last, ("v1", b"old"))
+        self.assertEqual(self.load("v3", b"new", "v3"), (b"new", "v3"))
+
+    def test_competing_writes_stop_on_precondition_failure(self):
+        self.client.put.side_effect = [Mock(status_code=200), Mock(status_code=412), Mock(status_code=409)]
+        hosted_storage.store_snapshot(self.client, b"first", "v1")
+        for version in ("v1", None):
+            with self.assertRaises(HTTPException) as raised:
+                hosted_storage.store_snapshot(self.client, b"stale", version)
+            self.assertEqual(raised.exception.status_code, 409)
+            headers = self.client.put.call_args.kwargs["headers"]
+            self.assertEqual(headers.get("x-if-match"), version)
+            self.assertEqual(headers["x-allow-overwrite"], "1" if version else "0")
+        self.assertEqual(self.client.put.call_count, 3)
 
 
 if __name__ == "__main__":

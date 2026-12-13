@@ -64,7 +64,7 @@ function Body({d, room}) {
         band={room !== 'all' ? {label: '80% prediction interval', color: '#257de0'} : null}
         series={[{key: 'actual', label: 'Actual (simulated meter)', color: '#191919'}, {key: 'predicted', label: 'LightGBM forecast', color: '#257de0'},
                  {key: 'baseline', label: 'Weekly baseline (same room, same time)', color: '#f47230', dash: true}]}/>
-      <p className="muted small">{room === 'all' ? 'Select a single room to see its 80% prediction interval. ' : ''}{d.guardrail} Right of the marker: the 96 predictions issued at {time(d.issued)} IST. Left: the model's day-ahead predictions for intervals that have since been metered.</p>
+      <p className="muted small">{room === 'all' ? 'Select a single room to see its 80% prediction interval. ' : ''}{d.guardrail} Right of the marker: the 96 predictions issued at {time(d.issued)} IST. Left: reconstructed model estimates for past intervals, alongside actual readings.</p>
     </Card>
     <div className="grid two">
       <Card title="Held-out error (MAE)" aside={<span className="muted">kW, lower is better</span>}>

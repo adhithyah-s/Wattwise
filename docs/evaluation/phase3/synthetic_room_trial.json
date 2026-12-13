@@ -1,0 +1,73 @@
+{
+  "synthetic": true,
+  "scored_slots": 2688,
+  "coverage": {
+    "paired_input_days": 28,
+    "required_days": 28,
+    "meter_days": 28,
+    "weather_days": 28,
+    "inputs_ready": true,
+    "evidence": "historical_input_coverage",
+    "forecast_validated": false,
+    "auto_promote": false,
+    "location_configured": true,
+    "archived_issues": 937
+  },
+  "after_missing_slot": {
+    "paired_input_days": 27,
+    "required_days": 28,
+    "meter_days": 27,
+    "weather_days": 28,
+    "inputs_ready": false,
+    "evidence": "historical_input_coverage",
+    "forecast_validated": false,
+    "auto_promote": false,
+    "location_configured": true,
+    "archived_issues": 937
+  },
+  "frozen_review_unchanged": true,
+  "scores": {
+    "peak_days": 28,
+    "weather_days": 28,
+    "peak": {
+      "issued": {
+        "minutes": 86.78571428571429,
+        "kw": 0.1276428571428571,
+        "within_15": 2
+      },
+      "weekly": {
+        "minutes": 21.428571428571427,
+        "kw": 0.2867142857142858,
+        "within_15": 22
+      },
+      "median": {
+        "minutes": 7.5,
+        "kw": 0.25914285714285723,
+        "within_15": 25
+      }
+    },
+    "weather": {
+      "issued": {
+        "mae_kw": 0.1791631826082709,
+        "bias_kw": -0.01063095238095239,
+        "energy_error_kwh": 3.7536428571428577,
+        "peak_error_kw": 0.1276428571428571
+      },
+      "weekly": {
+        "mae_kw": 0.4251752816098634,
+        "bias_kw": -0.2240543154761905,
+        "energy_error_kwh": 9.491589285714287,
+        "peak_error_kw": 0.2867142857142858
+      },
+      "weather": {
+        "mae_kw": 0.18263608744770765,
+        "bias_kw": -0.011495535714285727,
+        "energy_error_kwh": 3.813160714285715,
+        "peak_error_kw": 0.13089285714285717
+      }
+    },
+    "peak_eligible": false,
+    "weather_eligible": false,
+    "auto_promote": false
+  }
+}

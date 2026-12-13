@@ -1,0 +1,5 @@
+# Opt-in local Phase 3 integrations. The default SQLite/password setup does not require these.
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+PyJWT[crypto]==2.15.1
+cryptography==51.0.1

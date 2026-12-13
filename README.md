@@ -8,7 +8,9 @@ Round 2 prototype for Code Red 2026 PS-09, "Sustainable Smart Campus Operations"
 - Choose timetable estimates, a room sensor or a readings CSV for occupancy. You can also enter a count manually. A measured count stays current for 30 minutes. A room with no timetable needs a measured count to identify waste.
 - To connect a device, issue a key for that room. Send JSON to `POST /api/campus/readings` with the `X-Device-Key` header. Use `interval_end` with an explicit time zone and one or both of `occupants` and `kw`. Average power must cover a completed quarter-hour. Count-only samples can arrive independently.
 - Weather is optional. Supply campus latitude and longitude, fetch weather and save, or enter a one-time temperature. The server requests current conditions and hourly temperatures from Open-Meteo. No weather key is required from the analyst. Saved locations refresh on use, with a 15-minute cache and shorter retries after a failure.
-- Forecasts use each room’s meter history, timetable and calendar. Weather appears separately. The LightGBM model needs 192 readings per room. A complete 96-slot weekly comparison can provide a fallback. The forecast starts after the latest power reading. Recording a switch-off tracks subsequent meter changes and does not directly control equipment.
+- Forecasts use each room’s meter history, timetable and calendar. Weather appears separately. Each room needs 192 consecutive quarter-hour readings ending at the latest campus meter interval for LightGBM. If all 96 matching intervals from last week exist, they can supply a fallback. The forecast starts after the latest campus reading.
+- To record an analyst decision, send the flag’s room, decision, UTC interval end (as `interval_end`) and `reading_revision` to `POST /api/account/actions`. For `switched_off`, supply the names of all suggested devices as `equipment`. Use `dismissed` to mark a flag as legitimate use. On HTTP 409, refresh the workspace and review the flag again.
+- Analyst decisions record human actions. Net savings compare pre-action power with complete 15-minute readings up to the next class, another switch-off in the room or four hours. Higher demand reduces the estimate. Gaps are reported separately.
 
 See the [QA report](docs/CAMPUS_QA_2026-12-13.md) for two CSV fixtures and expected totals.
 
@@ -17,7 +19,7 @@ See the [QA report](docs/CAMPUS_QA_2026-12-13.md) for two CSV fixtures and expec
 The demo has three main views.
 
 1. **Forecasting**: a next-day forecast of 96 fifteen-minute intervals per room from per-room LightGBM models, compared with a same-room, same-time weekly baseline and held-out MAE, with TreeSHAP explanations and predicted waste windows.
-2. **Optimization**: an enumerated planner compares *keep running*, *defer 15 min* and *shut down now* over one horizon. Occupied rooms and essential equipment are protected. Admin approval is revalidated on the server.
+2. **Optimization**: an enumerated planner compares *keep running*, *defer 15 min* and *shut down now* over one horizon. Occupied rooms and essential equipment are protected. The server rechecks the room and equipment at approval. A deferred shutdown gets another check at the next interval boundary. Only intervals after execution count toward simulated savings.
 3. **Dashboard**: current demand, energy today, estimated and measured savings, waste flags with evidence, room drill-down, upcoming classes, calendar events and the charts.
 
 BMS Institute of Technology & Management (BMSIT&M) is the sample college. The timetable and calendar records come from the college's published PDFs and include their source links. The demo simulates meter readings, occupancy, forecast weather inputs, equipment telemetry and savings. The current weather card uses Open-Meteo.

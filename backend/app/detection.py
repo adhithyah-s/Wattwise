@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from .planner import compare
+from .planner import compare, selected_plan
 from .simulator import ROOMS, STEP, at_minute, sessions, state
 
 
@@ -14,6 +14,8 @@ def evidence(db, run, key, now):
     end = at_minute(now,spans[-1][1])
     # Timetable rooms have no fixed closing time: staff usually switch off within 90 minutes of the last class.
     horizon = at_minute(now,room["base_end"]) if room["base_end"] else end + timedelta(minutes=90)
+    # Compare and measure only complete quarter hours before the end of the window.
+    horizon = now + ((horizon - now) // STEP) * STEP
     if now - 2 * STEP < end or now >= horizon:
         return None
     occupants, equipment = state(db,run,key,now)
@@ -21,7 +23,7 @@ def evidence(db, run, key, now):
     if occupants or not eligible:
         return None
     rows = [dict(r) for r in db.execute(
-        "SELECT time,kw,occupants,quality FROM readings WHERE run=? AND room=? ORDER BY time DESC LIMIT 2",(run,key))]
+        "SELECT time,kw,occupants,quality FROM simulation_readings WHERE run=? AND room=? ORDER BY time DESC LIMIT 2",(run,key))]
     if len(rows) != 2 or any(row["time"] != (now-i*STEP).isoformat() or
         row["quality"] != "complete" or row["occupants"] != 0 or
         row["kw"] is None or row["kw"] <= room["idle_kw"] + 0.05 for i,row in enumerate(rows)):
@@ -43,7 +45,7 @@ def return_history(db, run, key, now):
             t0 = datetime.combine(day, datetime.min.time(), tzinfo=now.tzinfo)
             begin = t0 + timedelta(minutes=spans[-1][1]) + 3 * STEP
             end = t0 + timedelta(minutes=room["base_end"] or spans[-1][1] + 90)
-            row = db.execute("SELECT MAX(occupants) FROM readings WHERE run=? AND room=? AND time>=? AND time<=?",
+            row = db.execute("SELECT MAX(occupants) FROM simulation_readings WHERE run=? AND room=? AND time>=? AND time<=?",
                              (run, key, begin.isoformat(), end.isoformat())).fetchone()
             if row[0] is not None:
                 days += 1
@@ -59,12 +61,15 @@ def scan(db, run, now):
             continue
         proof, device, horizon = result
         prior = db.execute("""SELECT 1 FROM recommendations WHERE run=? AND room=? AND horizon=?
-                              AND status IN ('pending','executed','rejected')""",(run,key,horizon.isoformat())).fetchone()
+                              AND status IN ('pending','deferred','executed','rejected','kept')""",(run,key,horizon.isoformat())).fetchone()
         if prior:
             continue
         history = return_history(db, run, key, now)
         proof["return_history"] = history
         plans = compare(proof["equipment"],device,(horizon-now).total_seconds()/3600, history["p_return"])
+        chosen = selected_plan(plans)
+        if not chosen or chosen["action"] == "Keep running" or chosen["saving"] <= 0:
+            continue
         db.execute("INSERT INTO recommendations VALUES (?,?,?,?,?,?,?,?,?,?)",
                    (uuid4().hex,run,key,now.isoformat(),(now+STEP).isoformat(),horizon.isoformat(),
                     device["id"],json.dumps(proof),json.dumps(plans),"pending"))

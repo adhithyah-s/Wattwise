@@ -1,6 +1,9 @@
 """Day-ahead forecast for an analysis account: one small LightGBM model per room, trained on that
 campus's own readings and checked against the weekly baseline on the most recent readings."""
+import hashlib
+import json
 import math
+import threading
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
@@ -11,6 +14,15 @@ PARAMS = {"objective": "regression", "verbosity": -1, "num_threads": 1, "seed": 
           "num_leaves": 15, "learning_rate": 0.1, "min_data_in_leaf": 8}
 ROUNDS = 80
 _cache = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def forget(owner):
+    """Drop forecasts for a deleted campus from this process."""
+    with _cache_lock:
+        for item in list(_cache):
+            if isinstance(item[0], tuple) and item[0][0] == owner:
+                del _cache[item]
 
 
 def _features(stamp, room, series, tables, zone, in_class, closed_day):
@@ -21,12 +33,8 @@ def _features(stamp, room, series, tables, zone, in_class, closed_day):
             math.nan if week is None else week, math.nan if day is None else day]
 
 
-def forecast(key, tables, readings, zone, in_class, closed_day):
-    """Returns per-room 24-hour forecasts plus held-out error, or None when no room has two days of readings.
-    `key` identifies the data version so repeated dashboard polls reuse the trained models."""
-    if key in _cache:
-        _cache.move_to_end(key)
-        return _cache[key]
+def forecast(key, tables, readings, zone, in_class, closed_day, *, experiment=None):
+    """Only forecast rooms with complete coverage through the campus issue time."""
     import lightgbm as lgb
     import numpy as np
     series = {}
@@ -35,12 +43,37 @@ def forecast(key, tables, readings, zone, in_class, closed_day):
     if not series:
         return None
     issued = max(max(s) for s in series.values())
+    if issued.minute % 15 or issued.second or issued.microsecond:
+        return None
     result = {"issued": issued.isoformat(), "rooms": {}}
+    required = {issued - STEP * i for i in range(MIN_ROWS)}
+    schedule = hashlib.sha256(json.dumps(
+        [str(zone), tables.get("calendar", []), tables.get("timetable", [])], sort_keys=True
+    ).encode()).digest()
     for room, values in series.items():
-        stamps = sorted(values)
-        if len(stamps) < MIN_ROWS:
+        if len(values) < MIN_ROWS or not required.issubset(values):
             continue
-        x = np.array([_features(t, room, values, tables, zone, in_class, closed_day) for t in stamps], dtype=float)
+        stamps = sorted(values)
+        # Replacements can preserve row count, last timestamp and total kWh.
+        # Include every actual model input, and reuse unaffected rooms.
+        digest = hashlib.sha256()
+        for stamp in stamps:
+            digest.update(f"{stamp.isoformat()}={values[stamp]!r}\n".encode())
+        cache_key = (key, room, schedule, digest.digest())
+        if experiment is not None:
+            cache_key += (experiment["digest"],)
+        with _cache_lock:
+            if cache_key in _cache:
+                _cache.move_to_end(cache_key)
+                result["rooms"][room] = _cache[cache_key]
+                continue
+        def features(t):
+            base = _features(t, room, values, tables, zone, in_class, closed_day)
+            if experiment is not None:
+                temp = experiment["values"].get(t)
+                base.extend([math.nan if temp is None else temp, float(temp is None)])
+            return base
+        x = np.array([features(t) for t in stamps], dtype=float)
         y = np.array([values[t] for t in stamps])
         cut = max(int(len(stamps) * 0.8), len(stamps) - 4 * 24 * 2)
         check = lgb.train(PARAMS, lgb.Dataset(x[:cut], label=y[:cut]), num_boost_round=ROUNDS)
@@ -49,7 +82,7 @@ def forecast(key, tables, readings, zone, in_class, closed_day):
         ok = ~np.isnan(base)
         model = lgb.train(PARAMS, lgb.Dataset(x, label=y), num_boost_round=ROUNDS)
         targets = [issued + STEP * (i + 1) for i in range(HORIZON)]
-        fx = np.array([_features(t, room, values, tables, zone, in_class, closed_day) for t in targets], dtype=float)
+        fx = np.array([features(t) for t in targets], dtype=float)
         predicted = np.clip(model.predict(fx, num_threads=1), 0, None)
         result["rooms"][room] = {
             "points": [{"time": t.isoformat(), "model": round(float(p), 3),
@@ -58,9 +91,8 @@ def forecast(key, tables, readings, zone, in_class, closed_day):
             "mae_baseline": round(float(np.mean(np.abs(base[ok] - y[cut:][ok]))), 3) if ok.any() else None,
             "test_rows": int(len(stamps) - cut), "train_rows": int(len(stamps)),
         }
-    if not result["rooms"]:
-        result = None
-    _cache[key] = result
-    while len(_cache) > 32:
-        _cache.popitem(last=False)
-    return result
+        with _cache_lock:
+            _cache[cache_key] = result["rooms"][room]
+            while len(_cache) > 512:
+                _cache.popitem(last=False)
+    return result if result["rooms"] else None

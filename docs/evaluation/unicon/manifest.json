@@ -1,0 +1,75 @@
+{
+  "audit_model": {
+    "commit": "aa2bb85",
+    "params": {
+      "learning_rate": 0.1,
+      "min_data_in_leaf": 8,
+      "num_leaves": 15,
+      "num_threads": 1,
+      "objective": "regression",
+      "seed": 7,
+      "verbosity": -1
+    },
+    "rounds": 80
+  },
+  "code_sha256_lf": {
+    "account_model.py": "3586e109aabe86f5cd5da36e210a106f9599c62cd55fa0a4f04b4e6754bd1125",
+    "evaluate_unicon.py": "a990aa9bca9a1f95cb2bc280ea28582fe9daa8fa475a4735c7b5443aa8731a23"
+  },
+  "current_model": {
+    "params": {
+      "learning_rate": 0.1,
+      "min_data_in_leaf": 8,
+      "num_leaves": 15,
+      "num_threads": 1,
+      "objective": "regression",
+      "seed": 7,
+      "verbosity": -1
+    },
+    "rounds": 80
+  },
+  "dataset": {
+    "citation": "Moraliyage et al., UNICON, HSI 2022, https://doi.org/10.1109/HSI55341.2022.9869498",
+    "cleaning": {
+      "Australia/Melbourne": {
+        "accepted": 33991,
+        "ambiguous_time": 4,
+        "nonexistent_time": 4,
+        "rows": 33999
+      },
+      "UTC+10:00": {
+        "accepted": 33999,
+        "rows": 33999
+      }
+    },
+    "meter": "5",
+    "revision": "40173d78826738e54c20fed52529a1dce3bab3f3",
+    "sha256": "48ae0de4a1ac6cf726eb5fb10067e4bfccf29b12af459441cc6a39a50434a7f3",
+    "url": "https://raw.githubusercontent.com/CDAC-lab/UNICON/40173d78826738e54c20fed52529a1dce3bab3f3/data/nmi_consumption_sub.csv",
+    "usage": "The source README requests citation. Input CSV is not included in the report."
+  },
+  "evaluation": {
+    "baseline_lag_hours": [
+      24,
+      168
+    ],
+    "candidate_days": 336,
+    "clock": "Interval ends. Fixed UTC+10 for replication. Melbourne sensitivity removes ambiguous or nonexistent stamps and skips issue dates with 23 or 25 hours.",
+    "current_continuous_slots": 192,
+    "first_midnight": "2019-01-29",
+    "history_slots": 2688,
+    "horizon_slots": 96,
+    "inputs": "Demand, weekday and local time. No weather, timetable or holiday inputs.",
+    "interval": "Paired whole-day percentile bootstrap, baseline MAE minus model MAE",
+    "minimum_history_fraction": 0.9,
+    "resamples": 10000,
+    "seed": 20261213,
+    "step_minutes": 15
+  },
+  "packages": {
+    "lightgbm": "4.6.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1"
+  },
+  "python": "3.14.3"
+}

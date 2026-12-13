@@ -59,10 +59,10 @@ def validate(row, allowed_rooms, now):
         return None, "Row is not an object"
     extra = set(row) - FIELDS
     if extra:
-        return None, "Unexpected fields " + ", ".join(sorted(extra)) + ": only aggregate room readings are accepted"
+        return None, "Unexpected fields. Only aggregate room readings are accepted"
     room = str(row.get("room", "")).strip()
     if room not in ROOMS:
-        return None, f"Unknown room '{room[:40]}'"
+        return None, "Unknown room"
     if allowed_rooms is not None and room not in allowed_rooms:
         return None, "Device is not registered for this room"
     try:
@@ -82,7 +82,7 @@ def validate(row, allowed_rooms, now):
         return None, "kw must be a number (average kW over the interval)"
     rated = sum(d["kw"] for d in ROOMS[room]["equipment"])
     if not 0 <= kw <= rated * 1.5 + 1:
-        return None, f"kw {kw} outside 0–{rated * 1.5 + 1:.1f} kW for this room"
+        return None, f"Power outside 0–{rated * 1.5 + 1:.1f} kW for this room"
     occupants = row.get("occupants")
     if occupants in (None, ""):
         occupants = None
@@ -91,8 +91,8 @@ def validate(row, allowed_rooms, now):
             occupants = int(occupants)
         except (TypeError, ValueError):
             return None, "occupants must be a whole number (aggregate count)"
-        if not 0 <= occupants <= ROOMS[room]["capacity"] * 2:
-            return None, f"occupants {occupants} outside 0–{ROOMS[room]['capacity'] * 2}"
+        if not 0 <= occupants <= ROOMS[room]["capacity"]:
+            return None, "Occupants outside room capacity"
     temperature = row.get("temperature_c")
     if temperature in (None, ""):
         temperature = None
@@ -131,10 +131,19 @@ def ingest(db, rows, source, allowed_rooms=None, now=None):
                 continue
         summary["quarantined"] += 1
         summary["reasons"][reason] = summary["reasons"].get(reason, 0) + 1
-        room = str(raw.get("room", ""))[:40] if isinstance(raw, dict) else ""
+        room = str(raw.get("room", "")).strip() if isinstance(raw, dict) else ""
         db.execute("INSERT INTO quarantine VALUES (?,?,?,?,?,?)",
-                   (received, source, index, room, json.dumps(raw, default=str)[:1000], reason))
+                   (received, source, index, room if room in ROOMS else "", None, reason))
     return summary
+
+
+def redact_legacy(db):
+    # Older versions echoed arbitrary values in the room and reason as well
+    # as the raw payload. Keep counts and trusted room codes for diagnostics.
+    known = ",".join("?" for _ in ROOMS)
+    db.execute(f"""UPDATE quarantine SET raw=NULL, reason='Legacy rejection (details removed)',
+                   room=CASE WHEN room IN ({known}) THEN room ELSE '' END WHERE raw IS NOT NULL""",
+               tuple(ROOMS))
 
 
 def quality(db):
@@ -143,7 +152,7 @@ def quality(db):
     for key, room in ROOMS.items():
         rows = db.execute("SELECT interval_end, kw, occupants FROM measurements WHERE room=? ORDER BY interval_end",
                           (key,)).fetchall()
-        q = dict(db.execute("SELECT reason, COUNT(*) FROM quarantine WHERE room=? GROUP BY reason", (key,)).fetchall())
+        q = dict(db.execute("SELECT CASE WHEN raw IS NULL THEN reason ELSE 'Legacy rejection' END, COUNT(*) FROM quarantine WHERE room=? GROUP BY 1", (key,)).fetchall())
         if not rows and not q:
             continue
         times = [datetime.fromisoformat(r[0]) for r in rows]
@@ -165,8 +174,12 @@ def quality(db):
                        "outliers": outliers[:20], "outlier_count": len(outliers),
                        "missing_occupancy": sum(r[2] is None for r in rows), "quarantined": q})
     totals = db.execute("SELECT COUNT(*) FROM measurements").fetchone()[0]
-    recent = [dict(zip(("received", "source", "row", "room", "raw", "reason"), r)) for r in
-              db.execute("SELECT * FROM quarantine ORDER BY rowid DESC LIMIT 25")]
+    recent = [{"received": received, "source": source, "row": index, "room": room if room in ROOMS else "",
+               "reason": reason}
+              for received, source, index, room, reason in db.execute("""
+                  SELECT received, source, row_index, room,
+                         CASE WHEN raw IS NULL THEN reason ELSE 'Legacy rejection' END
+                  FROM quarantine ORDER BY rowid DESC LIMIT 25""")]
     return {"measurements": totals, "rooms": report, "recent_quarantine": recent,
             "checks": ["15-minute alignment and timezone", "unit ranges per room (kW, people, °C)",
                        "duplicates and conflicting resends", "gaps between first and last reading",

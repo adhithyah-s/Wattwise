@@ -112,8 +112,10 @@ def filter_timetable(department=None, semester=None, section=None, room=None, we
     rows = timetable()
     if on:
         day = date.fromisoformat(on)
+        if not day_context(day)["instructional"]:
+            return []
         weekday = day.weekday()
-        rows = [r for r in rows if r["effective_from"] <= on]
+        rows = [r for r in rows if r["effective_from"] <= day.isoformat()]
     if department:
         rows = [r for r in rows if r["department"] == department]
     if semester:
@@ -121,11 +123,25 @@ def filter_timetable(department=None, semester=None, section=None, room=None, we
     if section:
         rows = [r for r in rows if r["section"] == section]
     if room:
-        rows = [r for r in rows if any(room.lower() in x.lower() for x in r["rooms"])]
+        rows = [r for r in rows if r["kind"] != "activity"
+                and any(room.strip().casefold() == x.casefold() for x in r["rooms"])]
     if weekday is not None and weekday != "":
         rows = [r for r in rows if r["weekday"] == int(weekday)]
     if q:
-        rows = [r for r in rows if q.lower() in (r["subject"] + " " + r["room"] + " " + r["section"]).lower()]
+        def normalize(text):
+            return re.sub(r"[\s-]+", "", text.casefold())
+
+        def matches(row):
+            section_id = f"{row['semester']}{row['section']}"
+            fields = [row["subject"], row["section"], row["department"], row["department_name"],
+                      section_id, row["department"] + section_id]
+            if row["kind"] != "activity":
+                fields.extend(row["rooms"])
+            return any(query in normalize(value) for value in fields)
+
+        query = normalize(q)
+        if query:
+            rows = [r for r in rows if matches(r)]
     return rows
 
 

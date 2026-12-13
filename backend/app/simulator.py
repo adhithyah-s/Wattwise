@@ -169,7 +169,8 @@ def state(db, run, key, t, reference=False):
 
 
 def switch_off(db, rec):
-    db.execute("INSERT OR REPLACE INTO switches VALUES (?,?,?,?)",
+    db.execute("""INSERT INTO switches VALUES (?,?,?,?)
+                   ON CONFLICT(run,room,equipment) DO UPDATE SET until_time=excluded.until_time""",
                (rec["run"],rec["room"],rec["equipment"],rec["horizon"]))
 
 

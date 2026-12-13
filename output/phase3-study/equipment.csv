@@ -1,0 +1,15 @@
+room,equipment,category,rated_kw,current_kw,state,essential,shutdown_permitted
+R001,Lights,Lighting,2,2,on,false,true
+R002,Lights,Lighting,2,2,on,false,true
+R004,Lights,Lighting,2,2,on,false,true
+R005,Lights,Lighting,2,2,on,false,true
+R007,Lights,Lighting,2,2,on,false,true
+R008,Lights,Lighting,2,2,on,false,true
+R010,Lights,Lighting,2,2,on,false,true
+R011,Lights,Lighting,2,2,on,false,true
+R013,Lights,Lighting,2,2,on,false,true
+R014,Lights,Lighting,2,2,on,false,true
+R016,Lights,Lighting,2,2,on,false,true
+R017,Lights,Lighting,2,2,on,false,true
+R019,Lights,Lighting,2,2,on,false,true
+R020,Lights,Lighting,2,2,on,false,true

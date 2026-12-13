@@ -30,7 +30,7 @@ function Overview({revision, rooms: roomsView}) {
 function FlagCard({flag}) {
   const e = flag.evidence;
   return <article className={'flag ' + (flag.actionable ? 'actionable' : '')}>
-    <div className="card-head"><h3><a href={'#/dashboard/room/' + flag.room}>{flag.room_name}</a></h3><Status value={flag.actionable ? 'Review needed' : 'Waste suspected'}/></div>
+    <div className="card-head"><h3><a href={'#/dashboard/room/' + flag.room}>{flag.room_name}</a></h3><Status value={flag.status}/></div>
     <p>{flag.stage}</p>
     <dl className="evidence">
       <div><dt>Scheduled use</dt><dd>{e.scheduled_use.join(', ')} <small>({e.schedule_source})</small></dd></div>
@@ -82,7 +82,7 @@ function Main({d}) {
         series={[{key: 'actual', label: 'Actual (simulated meter)', color: '#191919'},
                  {key: 'predicted', label: 'LightGBM day-ahead forecast', color: '#257de0'},
                  {key: 'baseline', label: 'Same time last week', color: '#f47230', dash: true}]}/>
-      <p className="muted small">Forecast issued {stamp(d.clock)} · model {d.evaluation.model}. Left of the marker the forecast is the day-ahead prediction for intervals that have now been metered.</p>
+      <p className="muted small">Forecast issued {stamp(d.clock)} · model {d.evaluation.model}. Left of the marker, reconstructed model estimates appear alongside meter readings. The next 24 hours show the issued forecast.</p>
     </Card>
     <Extrapolation ex={d.extrapolation} factors={d.factors}/>
     {d.flags.length > 0 && <Card title="Waste flags" aside={<span className="muted">Evidence recorded at the latest interval</span>}>
