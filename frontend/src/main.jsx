@@ -84,9 +84,10 @@ const clockFormat = {
 };
 const simulationFormat = new Intl.DateTimeFormat('en-GB', clockFormat);
 function SimulationBar({sim}) {
-  const {clock, busy, act, notice, error} = sim;
+  const {clock, busy, act, notice, error, viewer} = sim;
   return <div className="simbar" role="region" aria-label="Simulation controls">
     <span className="pill sim">Simulated data</span>
+    {viewer && <span className="pill" title="Approvals and simulation changes need the administrator role">Read-only viewer</span>}
     <span>Simulation clock <b>{clock ? simulationFormat.format(new Date(clock.clock)) + ' IST' : 'loading…'}</b> · Bangalore</span>
     <span className="spacer"/>
     {notice && <span role="status" className="notice">{notice}</span>}
@@ -162,9 +163,10 @@ function App() {
   if (path === '/register' && !admin) return <SetupWizard onComplete={a => { setAdmin(a); setExpired(''); go('/dashboard'); }}/>;
   if (admin?.role === 'Campus Energy Analyst') return <AnalystWorkspace admin={admin} path={path} signOut={signOut}/>;
   if (!admin) return <Login expired={expired} onSignedIn={a => { setCsrf(a.csrf); setExpired(''); setAdmin(a); go('/dashboard'); }}/>;
-  const sim = {clock, busy, act, notice, error};
+  const viewer = admin.role === 'Campus Facilities Viewer';
+  const sim = {clock, busy: busy || viewer, act, notice, error, viewer};
   const parts = path.split('/').filter(Boolean);
-  const props = {revision, act, busy, clock, path: parts};
+  const props = {revision, act, busy: busy || viewer, clock, path: parts, viewer};
   return <Shell admin={admin} signOut={signOut} path={path} sim={sim}>
     {parts[0] === 'forecasting' ? <Forecasting {...props}/> :
      parts[0] === 'optimization' ? <Optimization {...props}/> : <Dashboard {...props}/>}

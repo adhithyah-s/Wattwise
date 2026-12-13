@@ -159,3 +159,21 @@ class CampusSchedule(Base):
                                                     {"k": 2, "time": None, "cost": 9.0}]} for r, kw in (("a", 2.0), ("b", 1.0))]
         choice = campus_plan._greedy(rooms, 1)
         self.assertEqual(choice, {"a": 0, "b": 1})
+
+
+class ViewerRole(Base):
+    VIEWER = {"campus_id": "BMSIT-DEMO-VIEWER-01", "password": "WattWise-Viewer-2026"}
+
+    def test_viewer_reads_but_cannot_change(self):
+        r = self.api.post("/api/auth/login", json=self.VIEWER)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["role"], "Campus Facilities Viewer")
+        self.api.headers["X-CSRF-Token"] = r.json()["csrf"]
+        for path in ("/api/overview", "/api/optimization", "/api/insights", "/api/what-if", "/api/campus-plan"):
+            self.assertEqual(self.api.get(path).status_code, 200, path)
+        o = self.api.get("/api/overview").json()
+        clock = {"run": o["run"], "clock": o["clock"]}
+        self.assertEqual(self.api.post("/api/simulation/advance", json=clock).status_code, 403)
+        self.assertEqual(self.api.post("/api/simulation/reset", json=clock).status_code, 403)
+        self.assertEqual(self.api.post("/api/recommendations/x/decision", json={"decision": "approve"}).status_code, 403)
+        self.assertEqual(self.api.get("/api/overview").json()["clock"], o["clock"])

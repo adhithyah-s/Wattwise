@@ -29,3 +29,11 @@ This follows the data-minimisation principle of India's Digital Personal Data Pr
 ## Known gaps
 - The demo credentials and device key are fictional and published in the README. Replace them before any real deployment.
 - There is no rate limiting on API reads and no `pip-audit` run in CI. SQLite is single-node. The login is a prototype, not BMSIT&M SSO.
+
+## Roles (v3.3)
+
+| Role | Can see | Can change |
+| --- | --- | --- |
+| Campus Facilities Administrator (approver) | Everything | Approve or reject actions, run the simulation |
+| Campus Facilities Viewer | Every page, plus the what-if and schedule tools | Nothing. The server returns 403 for any change |
+| Campus Energy Analyst | Only their own campus account | Their own campus data |

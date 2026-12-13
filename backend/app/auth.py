@@ -22,6 +22,8 @@ ABSOLUTE = timedelta(hours=8)
 TOUCH = timedelta(seconds=60)
 ITERATIONS = 240_000
 ADMIN_ROLE = "Campus Facilities Administrator"
+# Read-only role: sees every page and the what-if tools, but cannot approve actions or change the simulation.
+VIEWER_ROLE = "Campus Facilities Viewer"
 WINDOW = 900  # seconds
 MAX_PER_ID = 5
 MAX_PER_CLIENT = 20
@@ -95,7 +97,7 @@ def login(campus_id, password, response: Response, client="local", request: Requ
         account = find_account(db, campus_id)
     # Always run one hash check so unknown IDs take as long as known ones.
     stored = account["password_hash"] if account else hash_password("unused", "00" * 16)
-    if not verify_password(password or "", stored) or not account or account.get("role") not in (ADMIN_ROLE, ANALYST_ROLE):
+    if not verify_password(password or "", stored) or not account or account.get("role") not in (ADMIN_ROLE, VIEWER_ROLE, ANALYST_ROLE):
         with transaction(True) as db:
             db.execute("INSERT INTO login_attempts VALUES (?,?,?)", (campus_id, client, time.time()))
         raise HTTPException(401, "Account ID or password is incorrect.")
@@ -182,10 +184,16 @@ def logout(request: Request, response: Response):
 
 
 def require_admin(request: Request):
+    """Administrators (approvers) can do everything. Viewers can only read: any change, approval or
+    simulation step is refused on the server, whatever the browser shows."""
     session = require_account(request)
-    if session["role"] != ADMIN_ROLE:
-        raise HTTPException(403, "Administrator role required.")
-    return session
+    if session["role"] == ADMIN_ROLE:
+        return session
+    if session["role"] == VIEWER_ROLE and request.method in ("GET", "HEAD"):
+        return session
+    if session["role"] == VIEWER_ROLE:
+        raise HTTPException(403, "Read-only viewer: approvals and simulation changes need the administrator (approver) role.")
+    raise HTTPException(403, "Administrator role required.")
 
 
 Admin = Depends(require_admin)

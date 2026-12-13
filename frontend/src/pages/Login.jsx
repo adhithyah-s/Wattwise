@@ -29,6 +29,7 @@ export default function Login({onSignedIn, expired}) {
         <h2>Demo credentials</h2>
         <div>Campus ID <code>BMSIT-DEMO-ADMIN-01</code></div>
         <div>Password <code>WattWise-Demo-2026</code></div>
+        <div className="small muted">Read-only viewer: <code>BMSIT-DEMO-VIEWER-01</code> / <code>WattWise-Viewer-2026</code></div>
       </section>
       <p><a href="#/reset">Forgot your password?</a></p>
       <p>New to WattWise? <a href="#/register">Create an analysis account</a></p>

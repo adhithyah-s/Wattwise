@@ -7,6 +7,14 @@
       "password_hash": "pbkdf2_sha256$240000$c971a92ba61459339a7356b4bbf4bf85$1275e4b482c5b450635d05526ea0669a61341e0c6ac43fb62cc98190e146dbc6",
       "active": true,
       "fictional": true
+    },
+    {
+      "campus_id": "BMSIT-DEMO-VIEWER-01",
+      "name": "Kiran Shetty",
+      "role": "Campus Facilities Viewer",
+      "password_hash": "pbkdf2_sha256$240000$e36333d1170a0ae037622c1abad6130f$fefbc7e0c60a13b9fa0727a5c7cc3ed9a4a4adacbd84ca17c7e8329978b56db0",
+      "active": true,
+      "fictional": true
     }
   ]
 }
