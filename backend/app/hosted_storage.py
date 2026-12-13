@@ -2,6 +2,7 @@
 import gzip
 import os
 import sqlite3
+import time
 from tempfile import TemporaryDirectory
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,30 +22,42 @@ SEED = Path(__file__).with_name("seed.sqlite3.gz")
 _last = (None, None)  # replace the version and bytes together
 
 
-def load_snapshot(client):
+def _norm(tag):
+    return (tag or "").strip().removeprefix("W/").strip('"')
+
+
+# Blob content can lag the metadata for a moment after an overwrite (the edge still serves the previous
+# version), and a concurrent writer may commit between the two reads. Retry with a cache-busting query and
+# fresh metadata until both agree, instead of failing the request (this used to surface at login).
+LOAD_ATTEMPTS = 8
+
+
+def load_snapshot(client, attempts=LOAD_ATTEMPTS, sleep=time.sleep):
     global _last
-    metadata = client.get(BLOB_API, params={"url": OBJECT_NAME})
-    if metadata.status_code == 404:
-        return SEED.read_bytes(), None
-    metadata.raise_for_status()
-    item = metadata.json()
-    version, packed = _last
-    if item.get("etag") and item["etag"] == version:
-        return packed, version
-    url = item["url"]
-    target = urlsplit(url)
-    if target.scheme != "https" or not (target.hostname or "").endswith(".private.blob.vercel-storage.com"):
-        raise RuntimeError("Invalid private store URL")
-    response = client.get(url, params={"cache": "0"})
-    response.raise_for_status()
-    # A concurrent writer may commit between the metadata and content reads.
-    # Never publish bytes under another version or use it to authorize a write.
-    etag = item.get("etag") or response.headers["etag"]
-    body_etag = response.headers.get("etag")
-    if body_etag and body_etag.strip('"') != etag.strip('"'):
-        raise HTTPException(409, "The simulation changed while loading. Refresh and try again.")
-    _last = (etag, response.content)
-    return response.content, etag
+    for attempt in range(attempts):
+        metadata = client.get(BLOB_API, params={"url": OBJECT_NAME})
+        if metadata.status_code == 404:
+            return SEED.read_bytes(), None
+        metadata.raise_for_status()
+        item = metadata.json()
+        version, packed = _last
+        if item.get("etag") and item["etag"] == version:
+            return packed, version
+        url = item["url"]
+        target = urlsplit(url)
+        if target.scheme != "https" or not (target.hostname or "").endswith(".private.blob.vercel-storage.com"):
+            raise RuntimeError("Invalid private store URL")
+        response = client.get(url, params={"cache": "0", "v": f"{_norm(item.get('etag'))}-{attempt}"},
+                              headers={"Cache-Control": "no-cache"})
+        response.raise_for_status()
+        # Never publish bytes under another version or use it to authorize a write.
+        etag = item.get("etag") or response.headers["etag"]
+        body_etag = response.headers.get("etag")
+        if not body_etag or _norm(body_etag) == _norm(etag):
+            _last = (etag, response.content)
+            return response.content, etag
+        sleep(min(0.25 * (attempt + 1), 1.5))
+    raise HTTPException(409, "The simulation changed while loading. Refresh and try again.")
 
 
 def store_snapshot(client, payload, etag):

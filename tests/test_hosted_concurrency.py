@@ -69,7 +69,18 @@ class SnapshotTransport(unittest.TestCase):
         metadata.json.return_value = {"url": "https://example.private.blob.vercel-storage.com/test",
                                       "etag": version}
         self.client.get.side_effect = [metadata, Mock(content=content, headers={"etag": response_version})]
-        return hosted_storage.load_snapshot(self.client)
+        return hosted_storage.load_snapshot(self.client, attempts=1, sleep=lambda s: None)
+
+    def test_stale_edge_copy_is_retried_not_failed(self):
+        # Right after a write (for example the login session) the edge can still serve the previous body.
+        def meta(version):
+            m = Mock(status_code=200)
+            m.json.return_value = {"url": "https://example.private.blob.vercel-storage.com/test", "etag": version}
+            return m
+        self.client.get.side_effect = [meta('"v2"'), Mock(content=b"old", headers={"etag": '"v1"'}),
+                                       meta('"v2"'), Mock(content=b"new", headers={"etag": 'W/"v2"'})]
+        self.assertEqual(hosted_storage.load_snapshot(self.client, sleep=lambda s: None), (b"new", '"v2"'))
+        self.assertEqual(hosted_storage._last, ('"v2"', b"new"))
 
     def test_duplicate_read_and_concurrent_version_change(self):
         self.assertEqual(self.load("v1", b"old", '"v1"'), (b"old", "v1"))
