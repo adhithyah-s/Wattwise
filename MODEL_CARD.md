@@ -31,7 +31,7 @@ The evaluation also retrains each room's model without `timetable_scheduled`, `i
 - **Explanations.** TreeSHAP contributions need native LightGBM, so they are unavailable in the exported hosted model.
 
 ## Planner (optimization)
-The planner enumerates three plans: shut down now, defer 15 min and keep running. Each is scored by **expected cost**: expected kWh × tariff, plus P(someone returns to switched-off equipment) × comfort penalty. The return probability comes from the room's history and is Laplace-smoothed. The enumeration is exact, which is enough for three plans per room. A MILP or CP-SAT solver would be the next step for coupled multi-room or tariff-window scheduling. Hard constraints, applied before scoring and re-checked on the backend at approval, are:
+The planner enumerates three plans: shut down now, defer 15 min and keep running. Each is scored by **expected cost**: expected kWh × tariff, plus P(someone returns to switched-off equipment) × comfort penalty. The return probability comes from the room's history and is Laplace-smoothed. The enumeration is exact, which is enough for three plans per room. Since v3.2, coupled multi-room scheduling is solved with OR-Tools CP-SAT (*Optimization → Campus schedule*). It uses a staff-capacity constraint per 15-minute slot and an optional time-of-day surcharge. Hard constraints, applied before scoring and re-checked on the backend at approval, are:
 - the room is unoccupied;
 - the equipment is non-essential;
 - the equipment has shutdown permission;

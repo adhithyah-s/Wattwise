@@ -72,6 +72,14 @@ How the login works:
 7. **Approve**. Estimated savings becomes 4.0 kWh and accumulated savings is 0 kWh. Advance once and accumulated savings is 0.5 kWh at 16:45. Advance seven more times and it reaches 4.0 kWh at 18:30. *Optimization → Action history* traces each interval to the action ID.
 8. **Reset**, advance to 16:30, then click **Returning occupant (Lab A)**. The pending shutdown is blocked and Action history records the reason.
 
+## What v3.2 adds
+
+- **Campus switch-off schedule** (*Optimization → Campus schedule*, `GET /api/campus-plan`, read-only). A constraint program solved with **OR-Tools CP-SAT**. For every room whose classes have ended, it picks one 15-minute boundary for switching off non-essential, shutdown-permitted equipment, or keeps it running.
+  - Objective: minimise energy cost while the equipment is on, with an optional 18:00–22:00 time-of-day surcharge, plus P(someone returns after the switch-off) × the comfort penalty.
+  - Constraints: one choice per room; at most N switch-offs per slot, for the facilities staff round; the exclusion list and occupied rooms are never switched; nothing is switched before the last class ends.
+  - At 13:00 IST with one staff round, it schedules CVR 411C at 13:00 and Room 402 at 13:15. With two rounds, both switch off at 13:00.
+- OR-Tools is optional (`requirements-optimizer.txt`, installed by `run.bat`). It is kept out of `requirements.txt` so the hosted bundle stays small. Without it, a labelled greedy fallback runs.
+
 ## What v3.1 adds
 
 - **Waste by cause** (*Dashboard → Waste & anomalies*). Load above idle in an empty room over the last 7 days, per room, split into four causes: after the last class, before the first class, scheduled class with the room empty, and weekend or holiday. The split comes from the timetable and calendar.

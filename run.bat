@@ -12,6 +12,8 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+echo Installing the OR-Tools campus scheduler (optional)...
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements-optimizer.txt
 echo.
 echo WattWise is starting at http://127.0.0.1:8765
 echo Login: BMSIT-DEMO-ADMIN-01 / WattWise-Demo-2026

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import actions, auth, college, config, forecasting, ingestion, insights, planner
+from . import actions, auth, campus_plan, college, config, forecasting, ingestion, insights, planner
 from .agent import explain
 from .live import weather, weather_worker
 from .accounts import router as accounts_router
@@ -520,6 +520,16 @@ def what_if(room: str = "lab-a", p_return: Optional[float] = Query(None, ge=0, l
                            "teaching_days_per_year": days},
                 "demand": demand, "sources": config.SOURCES,
                 "note": "What-if only: nothing is saved and no equipment changes. Meter data and savings are simulated."}
+
+
+@app.get("/api/campus-plan")
+def campus_schedule(staff: int = Query(1, ge=1, le=10), tariff: float = Query(config.TARIFF_INR_PER_KWH, ge=1, le=30),
+                    penalty: float = Query(config.COMFORT_PENALTY_INR, ge=0, le=1000),
+                    tod_surcharge: float = Query(0.0, ge=0, le=1), admin=Admin):
+    """Campus-wide switch-off schedule from the OR-Tools model. Read-only."""
+    with transaction() as db:
+        row = active(db)
+        return campus_plan.plan(db, row["id"], datetime.fromisoformat(row["clock"]), staff, tariff, penalty, tod_surcharge)
 
 
 _INSIGHTS = {}

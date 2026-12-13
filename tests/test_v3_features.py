@@ -126,3 +126,36 @@ class Insights(Base):
         self.assertLessEqual(f["peak"]["kw"], f["peak"]["hi_kw"])
         for r in f["evaluation"]["rooms"].values():
             self.assertGreaterEqual(r["interval_coverage_80"], r["interval_coverage_80_uncalibrated"])
+
+
+class CampusSchedule(Base):
+    def jump(self, until):
+        o = self.api.get("/api/overview").json()
+        self.api.post("/api/simulation/jump", json={"run": o["run"], "clock": o["clock"], "until": until})
+
+    def test_staff_constraint_spreads_switch_offs(self):
+        self.login()
+        self.jump("13:00")
+        one = self.api.get("/api/campus-plan", params={"staff": 1}).json()
+        self.assertGreaterEqual(len(one["rows"]), 2)
+        self.assertLessEqual(one["constraints"]["max_used_per_slot"], 1)
+        two = self.api.get("/api/campus-plan", params={"staff": 2}).json()
+        self.assertGreaterEqual(two["totals"]["saving_kwh"], one["totals"]["saving_kwh"])
+        self.assertLessEqual(two["totals"]["expected_cost_inr"], one["totals"]["expected_cost_inr"])
+        self.assertTrue(any(e["room"] == "server-c" for e in one["excluded"]))
+
+    def test_lab_a_schedule_matches_the_worked_example(self):
+        self.login()
+        self.jump("16:30")
+        d = self.api.get("/api/campus-plan").json()
+        lab = next(r for r in d["rows"] if r["room"] == "lab-a")
+        self.assertEqual(lab["saving_kwh"], 4.0)
+        self.assertEqual(lab["switch_off"][11:16], "16:30")
+        self.assertTrue(any(e["room"] == "class-b" and "Occupied" in e["reason"] for e in d["excluded"]))
+
+    def test_greedy_fallback_without_ortools(self):
+        from backend.app import campus_plan
+        rooms = [{"room": r, "kw": kw, "options": [{"k": 0, "time": "t0", "cost": 1.0}, {"k": 1, "time": "t1", "cost": 2.0},
+                                                    {"k": 2, "time": None, "cost": 9.0}]} for r, kw in (("a", 2.0), ("b", 1.0))]
+        choice = campus_plan._greedy(rooms, 1)
+        self.assertEqual(choice, {"a": 0, "b": 1})

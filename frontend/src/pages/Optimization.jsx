@@ -6,9 +6,14 @@ import {BarChart} from '../components/charts';
 export default function Optimization(props) {
   const history = props.path[1] === 'history';
   const whatIf = props.path[1] === 'what-if';
+  const schedule = props.path[1] === 'schedule';
   const state = useData('/optimization', props.revision);
-  const tabs = <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/what-if', 'What-if simulator'], ['/optimization/history', 'Action history']]}
-    current={history ? '/optimization/history' : whatIf ? '/optimization/what-if' : '/optimization'}/>;
+  const tabs = <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/schedule', 'Campus schedule'], ['/optimization/what-if', 'What-if simulator'], ['/optimization/history', 'Action history']]}
+    current={history ? '/optimization/history' : whatIf ? '/optimization/what-if' : schedule ? '/optimization/schedule' : '/optimization'}/>;
+  if (schedule) return <>
+    <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>Campus switch-off schedule</h1></div>{tabs}</div>
+    <Schedule revision={props.revision}/>
+  </>;
   if (whatIf) return <>
     <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>What-if simulator</h1></div>{tabs}</div>
     <WhatIf revision={props.revision}/>
@@ -226,5 +231,45 @@ function WhatIf({revision}) {
         </>}
       </Card>
     </div>
+  </>;
+}
+
+function Schedule({revision}) {
+  const [v, setV] = useState({staff: 1, tariff: 7.2, penalty: 50, tod_surcharge: 0});
+  const [d, setD] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const q = Object.entries(v).map(([k, x]) => k + '=' + x).join('&');
+    const timer = setTimeout(() => request('/campus-plan?' + q).then(r => { setD(r); setError(''); }).catch(e => setError(e.message)), 200);
+    return () => clearTimeout(timer);
+  }, [JSON.stringify(v), revision]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const set = key => value => setV(s => ({...s, [key]: value}));
+  return <>
+    <Card title="Constraints and prices" aside={<span className="muted">Re-solved on every change and every simulated interval</span>}>
+      <div className="whatif-controls">
+        <Slider label="Switch-offs one staff round can do per 15 min" value={v.staff} min={1} max={5} step={1} onChange={set('staff')} show={x => fmt(x, 0)}/>
+        <Slider label="Energy tariff" value={v.tariff} min={3} max={15} step={0.1} onChange={set('tariff')} show={x => '₹' + fmt(x, 1) + '/kWh'}/>
+        <Slider label="Comfort penalty per return" value={v.penalty} min={0} max={300} step={5} onChange={set('penalty')} show={x => '₹' + fmt(x, 0)}/>
+        <Slider label="Time-of-day surcharge 18:00–22:00" value={v.tod_surcharge} min={0} max={0.5} step={0.05} onChange={set('tod_surcharge')} show={pct}/>
+      </div>
+      {d && <p className="small"><b>Formulation.</b> {d.formulation}</p>}
+    </Card>
+    {error && <p className="message">{error}</p>}
+    {d && <>
+      <div className="stats">
+        <Stat label="Saving if approved" value={fmt(d.totals.saving_kwh)} unit="kWh" note={impact(d.totals.saving)}/>
+        <Stat label="Expected cost" value={inr(d.totals.expected_cost_inr)} note={'vs ' + inr(d.totals.keep_cost_inr) + ' if everything keeps running'}/>
+        <Stat label="Rooms scheduled" value={d.rows.length} note={d.excluded.length + ' not schedulable now'}/>
+        <Stat label="Solver" value={d.solver.startsWith('OR-Tools') ? 'CP-SAT' : 'Fallback'} note={d.solver}/>
+      </div>
+      <Card title={'Schedule from ' + time(d.clock) + ' IST'}>
+        {d.rows.length ? <div className="scroll"><table><thead><tr><th>Room</th><th>Switch off</th><th>Equipment</th><th>Kept on (exclusion list)</th><th>Saving</th><th>₹ · CO₂</th><th>P(return)</th><th>Comfort-impact</th><th>Expected cost</th></tr></thead><tbody>
+          {d.rows.map(r => <tr key={r.room}><td><a href={'#/dashboard/room/' + r.room}>{r.name}</a></td><td><b>{r.switch_off ? time(r.switch_off) + ' IST' : 'Keep running to ' + time(r.day_end)}</b></td>
+            <td>{r.equipment.join(', ')} ({kw(r.kw)})</td><td>{r.kept_on.join(', ') || '–'}</td><td>{kwh(r.saving_kwh)}</td><td>{impact(r.impact)}</td><td>{pct(r.p_return)}</td><td>{fmt(r.comfort_minutes)} min</td><td>{inr(r.expected_cost_inr)}</td></tr>)}</tbody></table></div>
+          : <p>No room can be scheduled right now. Use “Jump to a demo case”: 13:00 IST schedules the BMSIT lab CVR 411C and Room 402 together, 16:30 IST schedules Computer Lab A.</p>}
+        {d.excluded.length > 0 && <><h3>Not scheduled</h3><ul className="small">{d.excluded.map(e => <li key={e.room}><b>{e.name}</b>: {e.reason}</li>)}</ul></>}
+        <p className="muted small">{d.note} With one staff round per 15 minutes, two rooms that end together cannot both be switched in the same slot, so the solver delays the one that costs least to delay.</p>
+      </Card>
+    </>}
   </>;
 }
