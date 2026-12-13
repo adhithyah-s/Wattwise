@@ -26,10 +26,18 @@ RESTART_KWH = _f("WATTWISE_RESTART_KWH", 0.05)
 CAMPUS_SIMILAR_LABS = _f("WATTWISE_CAMPUS_SIMILAR_LABS", 40)
 CAMPUS_SIMILAR_CLASSROOMS = _f("WATTWISE_CAMPUS_SIMILAR_CLASSROOMS", 150)
 
+# Business case (assumptions, configurable). Per-room kit: an ESP32 with a CT clamp and an occupancy counter,
+# plus installation. Demand charge and power factor are placeholders: replace them with the campus's HT tariff values.
+KIT_COST_INR_PER_ROOM = _f("WATTWISE_KIT_COST_INR_PER_ROOM", 6000)
+DEMAND_CHARGE_INR_PER_KVA_MONTH = _f("WATTWISE_DEMAND_CHARGE_INR_PER_KVA_MONTH", 350)
+POWER_FACTOR = _f("WATTWISE_POWER_FACTOR", 0.9)
+
 SOURCES = {
     "tariff": "KERC FY 2025-26 HT-2(c)(ii) private educational institutions energy charge, ₹7.20/kWh (assumed; configurable)",
     "emission": "CEA CO2 Baseline Database v20.0, 2023-24 weighted average 0.727 tCO2/MWh (configurable)",
     "comfort": "Planning assumption: ₹50 per return to switched-off equipment, 5 min restart (configurable)",
+    "kit": "Planning assumption: ₹6,000 per monitored room for an ESP32 meter with CT clamp, occupancy counter and installation (configurable)",
+    "demand": "Placeholder: ₹350 per kVA per month maximum-demand charge at power factor 0.9. Replace with the campus's HT tariff (configurable)",
 }
 
 
@@ -43,4 +51,6 @@ def impact(kwh):
 def factors():
     return {"tariff_inr_per_kwh": TARIFF_INR_PER_KWH, "emission_kg_per_kwh": EMISSION_KG_PER_KWH,
             "comfort_penalty_inr": COMFORT_PENALTY_INR, "restart_minutes": RESTART_MINUTES,
-            "restart_kwh": RESTART_KWH, "sources": SOURCES}
+            "restart_kwh": RESTART_KWH, "kit_cost_inr_per_room": KIT_COST_INR_PER_ROOM,
+            "demand_charge_inr_per_kva_month": DEMAND_CHARGE_INR_PER_KVA_MONTH, "power_factor": POWER_FACTOR,
+            "sources": SOURCES}

@@ -1,14 +1,21 @@
-import React from 'react';
-import {fmt, kw, kwh, stamp, time, inr, co2, impact, pct} from '../api/client';
+import React, {useEffect, useState} from 'react';
+import {fmt, kw, kwh, stamp, time, inr, co2, impact, pct, request} from '../api/client';
 import {useData, Loader, Card, Stat, Status, Tag, Tabs} from '../components/common';
 import {BarChart} from '../components/charts';
 
 export default function Optimization(props) {
   const history = props.path[1] === 'history';
+  const whatIf = props.path[1] === 'what-if';
   const state = useData('/optimization', props.revision);
+  const tabs = <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/what-if', 'What-if simulator'], ['/optimization/history', 'Action history']]}
+    current={history ? '/optimization/history' : whatIf ? '/optimization/what-if' : '/optimization'}/>;
+  if (whatIf) return <>
+    <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>What-if simulator</h1></div>{tabs}</div>
+    <WhatIf revision={props.revision}/>
+  </>;
   return <>
     <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>{history ? 'Action history' : 'Plan comparison'}</h1></div>
-      <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/history', 'Action history']]} current={history ? '/optimization/history' : '/optimization'}/></div>
+      {tabs}</div>
     <Loader state={state}>{d => <>
       {!history && <Headline d={d} act={props.act} busy={props.busy}/>}
       <div className="stats">
@@ -28,7 +35,7 @@ function Plans({d, act, busy}) {
         <p>A recommendation appears after the detector sees two consecutive complete intervals with zero occupancy and load above the idle threshold after scheduled use. Use “Jump to a demo case” in the bar above: 13:00 IST for the BMSIT lab CVR 411C and Room 402, or 16:30 IST for Computer Lab A.</p>
         {d.history[0] && <p>Latest decision: <b>{d.history[0].room_name}</b> · <Status value={d.history[0].outcome}/> · {d.history[0].reason} <a href="#/optimization/history">Open action history →</a></p>}
       </Card>}
-    <Card title="Rooms the planner will not switch off" aside={<span className="muted">Checked against every room right now</span>}>
+    <Card title="Exclusion list: rooms and equipment the planner will not switch off" aside={<span className="muted">Checked against every room right now</span>}>
       <div className="scroll"><table className="readable"><thead><tr><th>Room</th><th>People</th><th>Protected loads</th><th>Decision</th><th>Why</th></tr></thead><tbody>
         {d.cases.filter(c => !c.actionable).map(c => {
           const why = [...new Set(c.plans.flatMap(p => p.constraints))];
@@ -36,7 +43,7 @@ function Plans({d, act, busy}) {
             <td><span className="status good status-centered">Keep running</span></td><td>{why.join('; ') || 'Nothing to save right now'}</td></tr>;
         })}
       </tbody></table></div>
-      <p className="muted small">For each room the planner compared keep running, defer 15 min and shut down now. Only "keep running" was feasible. Occupied rooms keep their services, and essential equipment (servers, cooling, networking, room services) is never switched.</p>
+      <p className="muted small">For each room the planner compared keep running, defer 15 min and shut down now. Only "keep running" was feasible. Occupied rooms keep their services, and essential equipment (servers, cooling, networking, room services) is on the exclusion list: it is never switched, whatever the saving. Equipment without a shutdown permission is monitor-only.</p>
     </Card>
   </>;
 }
@@ -60,10 +67,11 @@ function Recommendation({rec, act, busy}) {
           series={[{key: 'kwh', label: 'Predicted energy', color: '#257de0'}, {key: 'saving', label: 'Estimated saving', color: '#00b894'}]}/>
       </div>
     </div>
-    <div className="scroll"><table><thead><tr><th>Plan</th><th>Predicted energy (nobody returns)</th><th>Estimated saving</th><th>Saving in ₹ · CO₂</th><th>Expected energy (with return risk)</th><th>P(someone returns to switched-off kit)</th><th>Expected comfort cost</th><th>Expected total cost</th><th>What happens</th></tr></thead><tbody>
+    <div className="scroll"><table><thead><tr><th>Plan</th><th>Predicted energy (nobody returns)</th><th>Estimated saving</th><th>Saving in ₹ · CO₂</th><th>Expected energy (with return risk)</th><th>P(someone returns to switched-off kit)</th><th>Comfort-impact score</th><th>Expected total cost</th><th>What happens</th></tr></thead><tbody>
       {rec.plans.slice().sort((a, b) => b.kwh - a.kwh).map(p => <tr key={p.action} className={p.selected ? 'selected' : ''}>
         <td>{p.action}{p.selected && <span className="pill verified">Selected</span>}</td><td>{kwh(p.kwh)}</td><td>{kwh(p.saving)}</td><td>{impact(p.impact)}</td>
-        <td>{kwh(p.expected_kwh)}</td><td>{pct(p.p_disrupt)}</td><td>{fmt(p.expected_comfort_minutes)} min wait</td><td><b>{inr(p.expected_cost_inr)}</b></td><td>{p.note}</td></tr>)}</tbody></table></div>
+        <td>{kwh(p.expected_kwh)}</td><td>{pct(p.p_disrupt)}</td><td>{comfort(p)}</td><td><b>{inr(p.expected_cost_inr)}</b></td><td>{p.note}</td></tr>)}</tbody></table></div>
+    {rec.saving_range && <p className="message small"><b>Saving with confidence range:</b> {kwh(rec.saving_range.expected_kwh)} expected, range {fmt(rec.saving_range.low_kwh)}–{fmt(rec.saving_range.high_kwh)} kWh ({inr(rec.saving_range.low.inr)}–{inr(rec.saving_range.high.inr)}). {rec.saving_range.method} <b>Comfort-impact score:</b> {comfort(rec.plans[0])} (expected minutes someone waits for switched-off equipment to restart).</p>}
     <div className="grid two inner">
       <div><h3>Return risk from history</h3>
         <p className="small">Someone came back after the room had emptied on {rec.return_history.returns} of {rec.return_history.days} past scheduled days, so P(return before {time(rec.horizon)}) ≈ {pct(rec.return_history.p_return)} (Laplace-smoothed). Expected total cost = expected kWh × ₹{fmt(rec.factors.tariff_inr_per_kwh)}/kWh + P(return after switch-off) × ₹{fmt(rec.factors.comfort_penalty_inr, 0)}.</p>
@@ -133,6 +141,8 @@ function Headline({d, act, busy}) {
     <dl className="headline-nums">
       <div><dt>Energy saved</dt><dd>{fmt(plan.saving, 1)} <small>kWh</small></dd></div>
       <div><dt>Cost saved</dt><dd>{inr(plan.impact.inr)}</dd></div>
+      <div><dt>Likely range</dt><dd>{rec.saving_range ? fmt(rec.saving_range.low_kwh, 1) + '–' + fmt(rec.saving_range.high_kwh, 1) : '–'} <small>kWh</small></dd></div>
+      <div><dt>Comfort impact</dt><dd>{(plan.comfort_impact || {}).rating || '–'} <small>{fmt(plan.expected_comfort_minutes, 1)} min</small></dd></div>
       <div><dt>Emissions avoided</dt><dd>{fmt(plan.impact.co2_kg, 1)} <small>kg CO₂</small></dd></div>
       <div><dt>Horizon</dt><dd>{time(rec.horizon)} <small>IST</small></dd></div>
     </dl>
@@ -142,4 +152,79 @@ function Headline({d, act, busy}) {
     </div>
     <p className="headline-sub">Room empty after its scheduled session; meter {kw(meter)} against {kw(rec.evidence.idle_kw)} idle. Return risk {pct(rec.return_history.p_return)}.{d.pending.length > 1 ? ' ' + (d.pending.length - 1) + ' further recommendation(s) below.' : ''}</p>
   </section>;
+}
+
+function comfort(p) {
+  const c = p.comfort_impact;
+  return c ? c.rating + ' · ' + fmt(c.minutes) + ' min' : fmt(p.expected_comfort_minutes) + ' min wait';
+}
+
+const ROOM_OPTIONS = [['lab-a', 'Computer Lab A'], ['cvr-411c', 'CVR 411C (BMSIT lab)'], ['lab-cr-202', 'Lab-CR-202'], ['eab-206', 'EAB-206'],
+  ['eee-402', 'Room 402 (EEE)'], ['class-b', 'Classroom B (monitor-only)'], ['server-c', 'Server Room C (essential)']];
+
+function Slider({label, value, min, max, step, onChange, show}) {
+  return <label className="slider"><span>{label}: <b>{show(value)}</b></span>
+    <input type="range" min={min} max={max} step={step} value={value} onChange={e => onChange(Number(e.target.value))}/></label>;
+}
+
+function WhatIf({revision}) {
+  const [v, setV] = useState({room: 'lab-a', p_return: null, tariff: 7.2, penalty: 50, hours: 2, labs: 40, classrooms: 150, kit_cost: 6000});
+  const [d, setD] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const q = Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => k + '=' + encodeURIComponent(x)).join('&');
+    const timer = setTimeout(() => request('/what-if?' + q).then(r => { setD(r); setError(''); }).catch(e => setError(e.message)), 200);
+    return () => clearTimeout(timer);
+  }, [JSON.stringify(v), revision]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const set = key => value => setV(s => ({...s, [key]: value}));
+  const p = v.p_return ?? (d ? d.inputs.observed_p_return : 0);
+  return <>
+    <Card title="Change the assumptions, see the decision change" aside={<span className="muted">Nothing is saved and no equipment changes</span>}>
+      <div className="whatif-controls">
+        <label className="slider"><span>Room</span><select value={v.room} onChange={e => setV(s => ({...s, room: e.target.value, p_return: null}))}>
+          {ROOM_OPTIONS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+        <Slider label="Chance someone returns" value={p} min={0} max={0.9} step={0.01} onChange={set('p_return')} show={pct}/>
+        <Slider label="Energy tariff" value={v.tariff} min={3} max={15} step={0.1} onChange={set('tariff')} show={x => '₹' + fmt(x, 1) + '/kWh'}/>
+        <Slider label="Comfort penalty per return" value={v.penalty} min={0} max={300} step={5} onChange={set('penalty')} show={x => '₹' + fmt(x, 0)}/>
+        <Slider label="Time until the room's day ends" value={v.hours} min={0.5} max={4} step={0.25} onChange={set('hours')} show={x => fmt(x, 2) + ' h'}/>
+      </div>
+      {d && v.p_return !== null && <p className="small"><button onClick={() => setV(s => ({...s, p_return: null}))}>Reset to observed return risk ({pct(d.inputs.observed_p_return)}, {d.inputs.history.returns} returns on {d.inputs.history.days} days)</button></p>}
+      {error && <p className="message">{error}</p>}
+      {d && <>
+        <h2 className="headline-text">{d.plans ? 'Decision: ' + d.selected : 'Decision: keep running (excluded)'} <small className="muted">for {d.room_name}</small></h2>
+        {d.plans ? <div className="scroll"><table><thead><tr><th>Plan</th><th>Saving</th><th>Saving in ₹</th><th>P(return to switched-off kit)</th><th>Comfort-impact score</th><th>Expected total cost</th></tr></thead><tbody>
+          {d.plans.map(pl => <tr key={pl.action} className={pl.selected ? 'selected' : ''}><td>{pl.action}{pl.selected && <span className="pill verified">Selected</span>}</td>
+            <td>{kwh(pl.saving)}</td><td>{inr(pl.impact.inr)}</td><td>{pct(pl.p_disrupt)}</td><td>{comfort(pl)}</td><td><b>{inr(pl.expected_cost_inr)}</b></td></tr>)}</tbody></table></div>
+          : <p>No equipment in this room may be switched off, so the only plan is to keep running.</p>}
+        {d.excluded.length > 0 && <p className="small"><b>Exclusion list for this room:</b> {d.excluded.map(x => x.label + ' (' + x.reason.toLowerCase() + ')').join('; ')}.</p>}
+        <p className="muted small">Same planner as Plan comparison: expected cost = expected kWh × tariff + P(return) × comfort penalty. The room is treated as empty with its non-essential equipment on.</p>
+      </>}
+    </Card>
+    <div className="grid two">
+      <Card title="Campus business case" aside={<span className="muted">Annual, from the simulated history</span>}>
+        <div className="whatif-controls">
+          <Slider label="Labs like Computer Lab A" value={v.labs} min={0} max={200} step={5} onChange={set('labs')} show={x => fmt(x, 0)}/>
+          <Slider label="Classrooms like the timetable rooms" value={v.classrooms} min={0} max={500} step={10} onChange={set('classrooms')} show={x => fmt(x, 0)}/>
+          <Slider label="Kit and installation per room" value={v.kit_cost} min={1000} max={20000} step={500} onChange={set('kit_cost')} show={x => inr(x)}/>
+        </div>
+        {d && <div className="stats compact">
+          <Stat label="Avoidable energy" value={fmt(d.campus.annual_kwh, 0)} unit="kWh/yr" note={fmt(d.campus.annual_co2_kg / 1000, 1) + ' t CO₂ a year'}/>
+          <Stat label="Energy-charge saving" value={inr(d.campus.annual_inr)} unit="/yr" note={'at ₹' + fmt(v.tariff, 1) + '/kWh, ' + d.campus.teaching_days_per_year + ' teaching days'}/>
+          <Stat label="Payback" value={d.campus.payback_months == null ? '–' : fmt(d.campus.payback_months, 1)} unit="months" note={'kit cost ' + inr(d.campus.kit_total_inr)}/>
+        </div>}
+        <p className="muted small">Bengaluru's mild climate means most teaching rooms run lights, fans and computers rather than air-conditioning, so switching off after class is the main lever here. {d && d.sources.kit}</p>
+      </Card>
+      <Card title="Peak demand and the maximum-demand charge" aside={<span className="muted">Next 24 h, 7 monitored rooms</span>}>
+        {d && <>
+          <div className="stats compact">
+            <Stat label="Forecast peak" value={fmt(d.demand.peak_kw, 1)} unit="kW" note={fmt(d.demand.peak_kva, 1) + ' kVA at ' + time(d.demand.peak_time) + ' IST'}/>
+            <Stat label="Peak without predicted waste" value={fmt(d.demand.peak_after_kw, 1)} unit="kW" note={'at ' + time(d.demand.peak_after_time) + ' IST'}/>
+            <Stat label="Demand charge" value={inr(d.demand.demand_charge_inr_month)} unit="/month" note={'₹' + fmt(d.demand.rate_inr_per_kva_month, 0) + '/kVA, PF ' + d.demand.power_factor}/>
+          </div>
+          <p className="small">{d.demand.finding}</p>
+          <p className="muted small">{d.sources.demand}</p>
+        </>}
+      </Card>
+    </div>
+  </>;
 }

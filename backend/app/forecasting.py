@@ -139,9 +139,10 @@ def _train():
                       "cv_mean": {"model_mae_kw": float(np.mean([f["model"]["mae_kw"] for f in folds])),
                                   "baseline_mae_kw": float(np.mean([f["baseline"]["mae_kw"] for f in folds]))}}
     split = MIDNIGHT - WEEK
+    ablation = _ablation(np, lgb)
     campus_folds = [{"fold": FOLDS - k + 1, "model": metrics(v["actual"], v["model"]), "baseline": metrics(v["actual"], v["baseline"])}
                     for k, v in sorted(campus.items(), reverse=True)]
-    return models, {"rooms": rooms, "campus_folds": campus_folds,
+    return models, {"rooms": rooms, "campus_folds": campus_folds, "ablation": ablation,
                     "train_from": (HISTORY_START + WEEK + STEP).isoformat(), "train_through": split.isoformat(),
                     "test_from": (split + STEP).isoformat(), "test_through": MIDNIGHT.isoformat(), "model": VERSION,
                     "features": FEATURES, "folds": FOLDS, "interval": "80% (LightGBM quantile models, alpha 0.1 and 0.9)",
@@ -149,6 +150,41 @@ def _train():
                                   "functions that the model uses as inputs, plus seeded noise and unmodelled behaviour. "
                                   "Errors therefore measure how well the model recovers the generator, not real-world "
                                   "accuracy. Validate on real meter data (e.g. via /api/ingest) before relying on them.")}
+
+
+SCHEDULE_FEATURES = ("timetable_scheduled", "instructional_day", "assessment_day")
+
+
+def _ablation(np, lgb):
+    """Held-out-week error with and without the timetable and calendar inputs.
+
+    Same rooms, weeks, parameters and test week as the main evaluation; the only change is that the
+    second model never sees the timetable or the academic calendar. Shows how much the schedule data adds."""
+    keep = [i for i, name in enumerate(FEATURES) if name not in SCHEDULE_FEATURES]
+    week = 7 * 96
+    sums, per_room = {}, {}
+    for key, room in ROOMS.items():
+        x, y, baseline, _ = dataset(room)
+        x, y, baseline = np.asarray(x, float), np.asarray(y, float), np.asarray(baseline, float)
+        cut = len(y) - week
+        preds = {"with_schedule": lgb.train(PARAMS, lgb.Dataset(x[:cut], label=y[:cut]), num_boost_round=ROUNDS)
+                                     .predict(x[cut:], num_threads=1),
+                 "without_schedule": lgb.train(PARAMS, lgb.Dataset(x[:cut][:, keep], label=y[:cut]), num_boost_round=ROUNDS)
+                                        .predict(x[cut:][:, keep], num_threads=1),
+                 "baseline": baseline[cut:]}
+        per_room[key] = {name: metrics(y[cut:], p) for name, p in preds.items()}
+        sums.setdefault("actual", np.zeros(week))
+        sums["actual"] += y[cut:]
+        for name, p in preds.items():
+            sums.setdefault(name, np.zeros(week))
+            sums[name] += p
+    campus = {name: metrics(sums["actual"], sums[name]) for name in ("with_schedule", "without_schedule", "baseline")}
+    worse = campus["without_schedule"]["mae_kw"] / campus["with_schedule"]["mae_kw"] - 1
+    return {"campus": campus, "rooms": per_room, "removed_features": list(SCHEDULE_FEATURES),
+            "mae_increase_without_schedule": worse,
+            "note": ("Both models use the same weeks, parameters and held-out week. The second never sees the timetable "
+                     "or academic calendar. The data is simulated from that timetable, so this shows the pipeline uses "
+                     "the schedule correctly, not real-world accuracy.")}
 
 
 @lru_cache(maxsize=1)

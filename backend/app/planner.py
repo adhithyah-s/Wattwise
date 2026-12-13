@@ -52,13 +52,47 @@ def evaluate(total_kw, device_kw, intervals, switch_at, p_return, early_share=No
     return {"kwh": nominal, "expected_kwh": other_kwh + device_kw * 0.25 * expected_device + restart, "p_disrupt": p_disrupt}
 
 
-def score(plan):
-    plan["expected_cost_inr"] = round(plan["expected_kwh"] * config.TARIFF_INR_PER_KWH
-                                      + plan["p_disrupt"] * config.COMFORT_PENALTY_INR, 2)
+def score(plan, tariff=None, penalty=None):
+    tariff = config.TARIFF_INR_PER_KWH if tariff is None else tariff
+    penalty = config.COMFORT_PENALTY_INR if penalty is None else penalty
+    plan["expected_cost_inr"] = round(plan["expected_kwh"] * tariff + plan["p_disrupt"] * penalty, 2)
     return plan
 
 
-def compare(equipment, device, hours, p_return=0.0, early_share=None):
+def comfort_score(minutes):
+    """Comfort-impact score per plan: expected minutes someone waits for switched-off equipment to restart."""
+    return {"minutes": round(minutes, 2), "rating": "None" if minutes <= 0 else "Low" if minutes < 1 else
+            "Moderate" if minutes < 3 else "High"}
+
+
+def beta_quantile(successes, failures, q):
+    """q-quantile of Beta(successes + 1, failures + 1), the posterior of a rate under a uniform prior."""
+    import math
+    a, b, n = successes + 1, failures + 1, 4000
+    log_norm = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+    total = 0.0
+    for i in range(1, n):
+        x = i / n
+        total += math.exp(log_norm + (a - 1) * math.log(x) + (b - 1) * math.log(1 - x)) / n
+        if total >= q:
+            return x
+    return 1.0
+
+
+def saving_range(equipment, device, hours, history, action, level=0.9):
+    """Range for one plan's saving: from the expected saving if the return risk is at the upper end of
+    what the room's history supports (90% credible bound) up to the saving if nobody returns."""
+    p_high = beta_quantile(history["returns"], history["days"] - history["returns"], level)
+    stressed = next(p for p in compare(equipment, device, hours, p_high) if p["action"] == action)
+    expected = next(p for p in compare(equipment, device, hours, history["p_return"]) if p["action"] == action)
+    return {"low_kwh": round(min(stressed["expected_saving"], stressed["saving"]), 3), "expected_kwh": expected["expected_saving"],
+            "high_kwh": stressed["saving"], "p_return_high": round(p_high, 3), "level": level,
+            "low": config.impact(stressed["expected_saving"]), "high": config.impact(stressed["saving"]),
+            "method": (f"Low end: expected saving if the return risk is {p_high:.0%}, the upper {level:.0%} bound supported by "
+                       f"{history['returns']} returns on {history['days']} past days. High end: nobody returns.")}
+
+
+def compare(equipment, device, hours, p_return=0.0, early_share=None, tariff=None, penalty=None):
     total_kw = sum(item["current_kw"] for item in equipment)
     n = round(hours / 0.25)
     original = total_kw * hours
@@ -71,17 +105,18 @@ def compare(equipment, device, hours, p_return=0.0, early_share=None):
             "action": action, "kwh": round(r["kwh"], 3), "saving": saving, "hours": round(hours, 2), "feasible": True,
             "note": note, "expected_kwh": round(r["expected_kwh"], 3), "expected_saving": round(original - r["expected_kwh"], 3),
             "p_disrupt": round(r["p_disrupt"], 3), "expected_comfort_minutes": round(r["p_disrupt"] * config.RESTART_MINUTES, 2),
+            "comfort_impact": comfort_score(r["p_disrupt"] * config.RESTART_MINUTES),
             "impact": config.impact(saving),
             "constraints": [f"Only {device['label']} switched; it is non-essential and permits shutdown",
                             "Protected and kept on: " + (", ".join(kept) or "none"),
                             "Room must remain unoccupied; any occupant blocks execution",
-                            "Backend revalidates evidence freshness and expiry at approval"]}))
+                            "Backend revalidates evidence freshness and expiry at approval"]}, tariff, penalty))
     plans.sort(key=lambda plan: (plan["expected_cost_inr"], plan["kwh"]))
     best = plans[0]
     best["selected"] = True
     best["why"] = (f"Lowest expected cost among feasible plans over the same {hours:.2f} h horizon "
                    f"(₹{best['expected_cost_inr']:.2f}, including a {best['p_disrupt']:.1%} chance that someone returns "
-                   f"to switched-off equipment, valued at ₹{config.COMFORT_PENALTY_INR:.0f} each). It touches only "
+                   f"to switched-off equipment, valued at ₹{config.COMFORT_PENALTY_INR if penalty is None else penalty:.0f} each). It touches only "
                    "non-essential equipment that permits shutdown in an unoccupied room.")
     return plans
 

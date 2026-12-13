@@ -72,6 +72,17 @@ How the login works:
 7. **Approve**. Estimated savings becomes 4.0 kWh and accumulated savings is 0 kWh. Advance once and accumulated savings is 0.5 kWh at 16:45. Advance seven more times and it reaches 4.0 kWh at 18:30. *Optimization → Action history* traces each interval to the action ID.
 8. **Reset**, advance to 16:30, then click **Returning occupant (Lab A)**. The pending shutdown is blocked and Action history records the reason.
 
+## What v3.0 adds
+
+- **Ablation on the Forecasting page.** The same LightGBM setup is retrained without the timetable and academic calendar. On the held-out week, campus MAE rises from 0.46 to 0.66 kW (about 44% worse) and CV-RMSE from 10.5% to 18.6%. The data is simulated from that timetable, so this shows that the pipeline uses the schedule, not real-world accuracy.
+- **Savings with a confidence range.** Each recommendation shows its expected saving and a range. For Lab A this is 3.7 kWh expected, with a range of 3.5–4.0 kWh. The low end assumes the return risk is at the upper 90% bound that the room's history supports (Beta posterior). The high end assumes nobody returns.
+- **Comfort-impact score.** Each plan is rated None, Low, Moderate or High from the expected minutes someone waits for switched-off equipment to restart.
+- **Exclusion list.** Essential equipment and equipment without shutdown permission are now labelled as the exclusion list.
+- **What-if simulator** (*Optimization → What-if simulator*, `GET /api/what-if`, read-only). Sliders for room, return risk, tariff, comfort penalty and horizon re-run the planner live. With a return risk of 60%, the decision for Lab A changes to Keep running.
+- **Campus business case.** Sliders for the number of similar labs and classrooms and the kit cost per room give the annual kWh, ₹ and CO₂, and the payback period. With the defaults (40 labs, 150 classrooms, ₹6,000 per room) the payback is about 50 months.
+- **Peak demand.** The next-24-hour campus peak in kW and kVA, the peak if every predicted waste interval were switched off, and the monthly maximum-demand charge. In the demo, the peak falls during classes, so after-hours switch-offs save energy charges but not demand charges. The demand charge (₹350/kVA a month) and the kit cost are placeholder assumptions in `backend/app/config.py`.
+- 83 tests, including 12 new ones in `tests/test_v3_features.py`. The worked Lab A numbers are unchanged.
+
 ## What v2.1 adds (after the jury review)
 
 - **Cost and CO₂ everywhere.** Each saving is shown in kWh, ₹ and kg CO₂. The defaults are ₹7.20/kWh (KERC FY 2025-26 HT-2(c)(ii) energy charge) and 0.727 kg CO₂/kWh (CEA CO₂ Baseline Database v20.0), and both can be changed (`backend/app/config.py`). The Dashboard also shows a campus-wide yearly extrapolation with every assumption listed.

@@ -355,3 +355,7 @@ code.key { word-break: break-all; }
   .page-head, .page-head > * { min-width: 0; max-width: 100%; }
   .simbar button { text-align: center; justify-content: center; }
 }
+
+.whatif-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 20px;margin-bottom:12px}
+.slider{display:flex;flex-direction:column;gap:6px;font-size:.92rem}
+.slider input[type=range]{width:100%}

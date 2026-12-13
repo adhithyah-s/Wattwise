@@ -14,7 +14,8 @@ Login: `BMSIT-DEMO-ADMIN-01` / `WattWise-Demo-2026`. Press **Reset** before you 
 6. **Optimization → Plan comparison.** Read the banner at the top first: "Switch off Computer Lab A workstations now: save 4.0 kWh, ₹28.80, 2.9 kg CO₂." Then scroll down: three plans over the same horizon: keep running 4.8 kWh, defer 1.3 kWh, shut down now 0.8 kWh. The planner picks shutdown, which saves an estimated 4.0 kWh. Show the 11.8% return risk and the sensitivity table, where Defer or Keep running wins when the return risk is high.
 7. **Approve** (the button is in the banner). Then **Advance 15 min** eight times. The measured savings climb from 0.5 kWh after the first interval to 4.0 kWh after the eighth. Show **Action history**: each saving is traced to an action and a meter interval.
 8. **Returning occupant.** Press Reset, Advance twice, then **Returning occupant (Lab A)**. In Action history the shutdown is **blocked**: "An occupant returned before execution."
-9. **Server Room C** (Rooms & equipment): marked essential, so it is never switched off.
+9. **Server Room C** (Rooms & equipment): marked essential, so it is on the exclusion list and never switched off.
+10. **What-if simulator** (Optimization → What-if simulator). Drag *Chance someone returns* to 60%. The decision changes from Shut down now to Keep running. Then show the campus business case (₹2.75 lakh a year, payback) and the peak-demand card.
 
 ## Likely questions
 
@@ -25,7 +26,7 @@ The meter data is simulated, and we say so on every screen. On that data the Lig
 Not yet. It authenticates devices, validates, deduplicates, quarantines bad rows and stores readings, and the Data quality tab reports on them. The demo itself runs on the simulated meters (see `docs/INGESTION_TEST.md`).
 
 **How much would a campus save?**
-It is an estimate built on stated assumptions: ₹7.20/kWh (KERC HT tariff, secondary source), 0.727 kg CO₂/kWh (CEA), 40 similar labs and 150 classrooms, and teaching days from the calendar. That gives about 38,700 kWh, ₹2.78 lakh and 28 t CO₂ a year. Every assumption can be changed in `backend/app/config.py`.
+It is an estimate built on stated assumptions: ₹7.20/kWh (KERC HT tariff, secondary source), 0.727 kg CO₂/kWh (CEA), 40 similar labs and 150 classrooms, and teaching days from the calendar. That gives about 38,200 kWh, ₹2.75 lakh and 27.8 t CO₂ a year. The What-if simulator lets you change those assumptions live and shows the payback period. Every assumption can be changed in `backend/app/config.py`.
 
 **Why is the biggest load untouched?**
 Server Room C is marked essential on purpose. Servers and cooling must keep running, so the planner never proposes switching them off. It saves only on non-essential loads in empty rooms.

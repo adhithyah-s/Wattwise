@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,7 +19,7 @@ from .live import weather, weather_worker
 from .accounts import router as accounts_router
 from fastapi import Depends
 from .auth import Admin
-from .detection import scan
+from .detection import return_history, scan
 from .simulator import ROOMS, STEP, at_minute, new_run, sample, scheduled, sessions, state, forecast_temperature
 from .storage import ROOT, SCHEMA, active, transaction
 
@@ -464,6 +464,77 @@ def optimization(admin=Admin):
                 "estimated": config.impact(estimated), "pending_estimate": config.impact(pend),
                 "measured": config.impact(saved or 0), "factors": config.factors(),
                 "history": history_rows(db, run)}
+
+
+@app.get("/api/what-if")
+def what_if(room: str = "lab-a", p_return: Optional[float] = Query(None, ge=0, le=0.95),
+            tariff: float = Query(config.TARIFF_INR_PER_KWH, ge=1, le=30),
+            penalty: float = Query(config.COMFORT_PENALTY_INR, ge=0, le=1000),
+            hours: float = Query(2.0, ge=0.5, le=6), labs: int = Query(int(config.CAMPUS_SIMILAR_LABS), ge=0, le=1000),
+            classrooms: int = Query(int(config.CAMPUS_SIMILAR_CLASSROOMS), ge=0, le=5000),
+            kit_cost: float = Query(config.KIT_COST_INR_PER_ROOM, ge=0, le=100000), admin=Admin):
+    """Read-only what-if: re-run the planner and the campus business case with changed assumptions.
+    Nothing is stored and no equipment changes."""
+    if room not in ROOMS:
+        raise HTTPException(404, "Room not found")
+    with transaction() as db:
+        row = active(db)
+        run, now = row["id"], datetime.fromisoformat(row["clock"])
+        spec = ROOMS[room]
+        equipment = [{**d, "current_kw": d["kw"]} for d in spec["equipment"]]
+        eligible = [d for d in equipment if not d["essential"] and "shutdown" in d["permitted"]]
+        history = return_history(db, run, room, now)
+        p = history["p_return"] if p_return is None else p_return
+        hours = round(hours * 4) / 4
+        excluded = [{"label": d["label"], "reason": "Essential: never switched off" if d["essential"] else "Monitor-only: no shutdown permission"}
+                    for d in equipment if d not in eligible]
+        plans = None
+        if eligible:
+            device = {"id": "+".join(d["id"] for d in eligible), "label": ", ".join(d["label"] for d in eligible),
+                      "current_kw": sum(d["kw"] for d in eligible)}
+            plans = planner.compare(equipment, device, hours, p, tariff=tariff, penalty=penalty)
+            for plan in plans:
+                plan["impact"] = {**plan["impact"], "inr": round(plan["saving"] * tariff, 2)}
+        extra = campus_extrapolation(db, run, now)
+        days = extra["teaching_days_per_year"]
+        lab_kwh = extra["lab"]["avoidable_kwh_per_room_day"] * labs * days
+        room_kwh = extra["classroom"]["avoidable_kwh_per_room_day"] * classrooms * days
+        annual_kwh = lab_kwh + room_kwh
+        annual_inr = annual_kwh * tariff
+        kit_total = kit_cost * (labs + classrooms)
+        issued = json.loads(db.execute("SELECT series FROM forecasts WHERE run=? AND issue=?", (run, iso(now))).fetchone()[0])
+        demand = peak_demand(issued, tariff)
+        return {"run": run, "clock": iso(now), "room": room, "room_name": spec["name"],
+                "inputs": {"p_return": round(p, 3), "observed_p_return": round(history["p_return"], 3), "history": history,
+                           "tariff": tariff, "penalty": penalty, "hours": hours, "labs": labs, "classrooms": classrooms, "kit_cost": kit_cost},
+                "plans": plans, "selected": plans[0]["action"] if plans else "Keep running", "excluded": excluded,
+                "campus": {"annual_kwh": round(annual_kwh, 1), "annual_inr": round(annual_inr), "annual_co2_kg": round(annual_kwh * config.EMISSION_KG_PER_KWH),
+                           "kit_total_inr": round(kit_total), "payback_months": round(kit_total / (annual_inr / 12), 1) if annual_inr > 0 else None,
+                           "teaching_days_per_year": days},
+                "demand": demand, "sources": config.SOURCES,
+                "note": "What-if only: nothing is saved and no equipment changes. Meter data and savings are simulated."}
+
+
+def peak_demand(issued, tariff):
+    """Next-24 h campus peak from the issued forecast, and the peak if every predicted waste interval were switched off."""
+    times = [p["time"] for p in next(iter(issued.values()))]
+    total = [sum(issued[k][i]["kw"] for k in issued) for i in range(len(times))]
+    trimmed = list(total)
+    for key, series in issued.items():
+        room = ROOMS[key]
+        for i, p in enumerate(series):
+            t = datetime.fromisoformat(p["time"])
+            if p["kw"] - room["idle_kw"] > 0.15 and not scheduled(room, t - STEP) and not all(d["essential"] for d in room["equipment"]):
+                trimmed[i] -= p["kw"] - room["idle_kw"]
+    peak, peak_after = max(total), max(trimmed)
+    pf, rate = config.POWER_FACTOR, config.DEMAND_CHARGE_INR_PER_KVA_MONTH
+    return {"peak_kw": round(peak, 2), "peak_time": times[total.index(peak)], "peak_kva": round(peak / pf, 2),
+            "peak_after_kw": round(peak_after, 2), "peak_after_time": times[trimmed.index(peak_after)],
+            "demand_charge_inr_month": round(peak / pf * rate), "demand_charge_after_inr_month": round(peak_after / pf * rate),
+            "power_factor": pf, "rate_inr_per_kva_month": rate,
+            "finding": ("Removing predicted after-hours waste lowers the peak." if peak_after < peak - 0.05 else
+                        "After-hours waste does not set the peak: the peak falls during classes, so these switch-offs save "
+                        "energy charges but not the maximum-demand charge. Peak shaving needs load shifting within class hours.")}
 
 
 def recommendation(db, rid):

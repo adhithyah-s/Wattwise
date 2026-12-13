@@ -94,6 +94,7 @@ function Body({d, room}) {
               : 'Feature contributions are not available in this deployment: it runs an exported copy of the LightGBM trees, which cannot compute TreeSHAP values.'}</p>}
       </Card>
     </div>
+    {ev.ablation && <Ablation a={ev.ablation} rooms={d.rooms}/>}
     <Card title="Forecast inputs and calendar assumptions">
       <div className="grid two inner">
         <ul className="inputs">{d.inputs.map(i => <li key={i.name}><b>{i.name}.</b> {i.detail}</li>)}</ul>
@@ -126,3 +127,22 @@ function Body({d, room}) {
 
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function dm(iso) { return +iso.slice(8, 10) + ' ' + MON[+iso.slice(5, 7) - 1]; }
+
+function Ablation({a, rooms}) {
+  const c = a.campus;
+  const rows = [['LightGBM with timetable and calendar', c.with_schedule], ['LightGBM without timetable and calendar', c.without_schedule],
+                ['Weekly baseline (same time last week)', c.baseline]];
+  return <Card title="Ablation: does the timetable improve the forecast?" aside={<span className="muted">Held-out week, campus total</span>}>
+    <p className="lede-sm">Without the timetable and academic calendar, campus forecast error is <b>{pct(a.mae_increase_without_schedule)} higher</b> (MAE {fmt(c.with_schedule.mae_kw, 2)} → {fmt(c.without_schedule.mae_kw, 2)} kW).</p>
+    <div className="grid two inner">
+      <BarChart unit="kW" height={210} label="Campus MAE with and without schedule inputs, and the weekly baseline"
+        rows={rows.map(([label, m]) => ({label: label.replace('LightGBM ', '').replace(' (same time last week)', ''), values: {mae: m.mae_kw}}))}
+        series={[{key: 'mae', label: 'Campus MAE (kW)', color: '#257de0'}]}/>
+      <div className="scroll"><table><thead><tr><th>Model</th><th>MAE</th><th>CV-RMSE</th><th>sMAPE</th></tr></thead><tbody>
+        {rows.map(([label, m]) => <tr key={label}><td>{label}</td><td>{fmt(m.mae_kw, 3)} kW</td><td>{pct(m.cv_rmse)}</td><td>{pct(m.smape)}</td></tr>)}</tbody></table>
+        <table><thead><tr><th>Room</th><th>MAE with</th><th>MAE without</th></tr></thead><tbody>
+          {rooms.map(r => a.rooms[r.id] && <tr key={r.id}><td>{r.name}</td><td>{fmt(a.rooms[r.id].with_schedule.mae_kw, 3)} kW</td><td>{fmt(a.rooms[r.id].without_schedule.mae_kw, 3)} kW</td></tr>)}</tbody></table></div>
+    </div>
+    <p className="muted small">Removed inputs: {a.removed_features.join(', ')}. {a.note}</p>
+  </Card>;
+}

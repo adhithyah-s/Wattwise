@@ -22,6 +22,7 @@ def explain(rec):
     history = proof.get("return_history", {"days": 0, "returns": 0, "p_return": 0.0})
     data["return_history"] = history
     data["sensitivity"] = planner.sensitivity(proof["equipment"], device, best["hours"], history["p_return"])
+    data["saving_range"] = planner.saving_range(proof["equipment"], device, best["hours"], history, best["action"])
     data["impact"] = config.impact(best["saving"])
     data["factors"] = config.factors()
     data["reasoning"] = [

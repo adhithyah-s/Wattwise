@@ -19,6 +19,9 @@ There are seven weeks of **synthetic** 15-minute data. Week 1 provides lags only
 
 Run `python -m unittest tests.test_improvements -v`, or open the Forecasting page, to reproduce the metrics. They are computed when the server starts and are never hard-coded. Reported metrics are MAE, RMSE, CV-RMSE and sMAPE per room, each against the baseline, plus campus-total metrics for each fold and the empirical coverage of the 80% interval.
 
+## Ablation
+The evaluation also retrains each room's model without `timetable_scheduled`, `instructional_day` and `assessment_day`, using the same weeks and parameters. On the held-out week, campus MAE rises from 0.46 to 0.66 kW and CV-RMSE from 10.5% to 18.6%. The weekly baseline scores 0.78 kW and 22.1%. Server Room C has no schedule, and its error does not change. The Forecasting page shows this ablation, which is computed at start-up.
+
 ## Known limits and risks
 - **Circularity.** The synthetic load is generated from the same timetable, calendar and temperature functions that the model uses as features. Seeded noise, random "left-on" behaviour and occasional unmodelled spikes are added, but the errors still mostly measure how well the model recovers the generator. Real-world accuracy is unknown until it is evaluated on metered data (via `/api/ingest/readings`) or a public dataset such as Building Data Genome 2.
 - **Interval calibration.** Interval coverage is about 70–78% against a nominal 80%, so the intervals are slightly too narrow. Conformal calibration would fix this.
