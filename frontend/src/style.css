@@ -370,6 +370,12 @@ code.key { word-break: break-all; }
 .hero-number{font-size:2rem;font-weight:700;margin:0 0 6px;letter-spacing:-.02em}
 .hero-number small{font-size:1rem;font-weight:500;opacity:.8}
 .hero-card .small{color:#dbe6f7}
+.hero-card .small a { color: inherit; text-decoration: underline; }
+.pilot .form-grid { margin-top: 16px; }
+.pilot label { display: grid; min-width: 0; }
+.pilot select { width: 100%; min-width: 0; }
+.pilot-result { margin-top: 16px; padding-top: 12px; border-top: 1px solid #d5dbe1; overflow-wrap: anywhere; }
+.pilot li { margin-block: 6px; }
 .hero-card .button{background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.35)}
 .hero-card .button.primary{background:#fff;color:#174ea6;border-color:#fff}
 .operator{background:rgba(255,255,255,.08);border-radius:10px;padding:12px 14px}

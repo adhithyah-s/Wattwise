@@ -4,6 +4,7 @@ import {PasswordPrompt} from '../components/ConfirmPassword';
 import {LineChart, BarChart} from '../components/charts';
 import {CampusForm} from './Accounts';
 import {DeviceConnections, SignalTable} from './DeviceConnections';
+import CampusPilot from './CampusPilot';
 import {WeatherSummary} from './OutdoorWeather';
 
 const NAV = [['/dashboard', 'Dashboard'], ['/forecasting', 'Forecasting'], ['/optimization', 'Optimization']];
@@ -241,6 +242,7 @@ function Optimize({d, refresh}) {
     </section>) : <section className="card"><h2>Nothing to switch off right now</h2>
       <p>A room shows up here when it is outside its class schedule (or on a holiday), nobody is in it, and its latest power reading, from the last 30 minutes, is more than 0.15 kW above its idle level.</p>
       <ul className="small">{d.rooms_now.map(r => <li key={r.room}><b>{r.name}</b>: {r.status.toLowerCase()}{r.kw == null ? ' (send a power reading to check this room)' : ''}{!r.has_schedule ? ', no schedule' : r.class_now ? ', class in progress' : ''}</li>)}</ul></section>}
+    <CampusPilot rooms={d.rooms_now} timezone={d.setup.timezone}/>
     <section className="card"><h2>Action history</h2>
       <Table head={['Recorded', 'Room', 'Decision', 'Equipment', 'Net savings (est.)', 'Status']} empty="Nothing recorded yet. When a room is flagged, switch the equipment off and press “I switched it off”."
         rows={d.actions.map(a => [c.stamp(a.decided), a.name, a.decision === 'switched_off' ? 'Switched off' : 'Not waste', a.equipment.join(', ') || '—',

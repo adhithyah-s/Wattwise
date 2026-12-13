@@ -39,11 +39,12 @@ function Hero({d, revision}) {
   const w = waste.data?.waste;
   return <>
     <section className="hero-card">
-      <p className="hero-line">A campus wastes most energy not through inefficient equipment but through rooms left powered after the timetable says they're empty. The hard part is switching them off without ever stranding a person.</p>
+      <p className="hero-line">Annual opportunity from simulated after-class energy use</p>
       <div className="hero-grid">
         <div>
           <p className="hero-number">{inr(ex.inr)} <small>and</small> {co2(ex.co2_kg)} <small>a year</small></p>
-          <p className="small">Estimated recoverable for a campus like BMSIT&amp;M ({fmt(ex.kwh, 0)} kWh a year from rooms nobody meant to leave on). Extrapolated from the simulated history; the assumptions are below and adjustable in the What-if simulator.</p>
+          <p className="small">Scenario for {d.extrapolation.lab.similar_rooms} labs and {d.extrapolation.classroom.similar_rooms} classrooms over {d.extrapolation.teaching_days_per_year} teaching days. The model assumes all {fmt(ex.kwh, 0)} kWh of avoidable use can be recovered. No campus savings have been verified.</p>
+          <p className="small"><a href="#/optimization/what-if">Adjust the assumptions</a> · For a field comparison, open Optimization in an analyst account and select Campus pilot.</p>
           <div className="row-actions"><a className="button primary" href="#/dashboard/twin">Open the live campus twin</a><a className="button" href="#/optimization/tonight">Tonight's switch-off list</a><a className="button" href="#/dashboard/real">See the real meter</a></div>
         </div>
         <div className="operator">

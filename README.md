@@ -4,6 +4,12 @@
 
 > **A campus wastes most energy not through inefficient equipment but through rooms left powered after the timetable says they're empty. The hard part is switching them off without ever stranding a person.**
 
+## Demo reliability and campus pilot
+
+- [Sign-in fixes, packaging and concurrent-use results](docs/RELIABILITY_AND_RELEASE.md) cover both packaged demo roles, conflicting saves and an isolated 50-user PostgreSQL check.
+- [Two-room field pilot](docs/CAMPUS_PILOT.md) explains **Optimization → Campus pilot** in an analyst account, the required device inputs, evidence download and independent comparison. No physical savings have been verified.
+- The annual dashboard amount is an upper scenario using simulated after-class loads. **Optimization → What-if simulator** lets you vary the recovered share from 0% to 100% and see the resulting cost, emissions and payback.
+
 ## What's new in v3.6
 
 - **Campus twin** (Dashboard → Campus twin): a live floor plan coloured by each room's state. Click a room for its forecast, waste evidence and a live return-risk what-if; "simulate someone walks in" blocks a pending shutdown; a time scrubber runs the day forward.

@@ -132,11 +132,12 @@ function RoomDetail({id, room, revision, act, busy, clock, viewer}) {
     {detail.data && <LineChart height={170} unit="kW" points={detail.data.series} label={'Demand in ' + room.name}
       nowIndex={detail.data.series.findIndex(pt => pt.time === clock?.clock)}
       series={[{key: 'actual', label: 'Actual', color: '#191919'}, {key: 'predicted', label: 'Forecast', color: '#257de0'}]}/>}
-    <h3 className="small-head">What-if: will someone come back?</h3>
+    <h3 className="small-head">What if the room were empty?</h3>
+    {room.occupants > 0 && <p className="small"><b>Keep running now.</b> This room is occupied. The example below assumes everyone has left.</p>}
     {whatIf?.plans ? <>
       <label className="slider">Chance someone returns: <b>{pct(p ?? whatIf.inputs.p_return)}</b>
         <input type="range" min="0" max="0.95" step="0.05" value={p ?? whatIf.inputs.p_return} onChange={e => setP(+e.target.value)}/></label>
-      <p>Best plan: <b>{best?.action}</b> · saves {fmt(best?.saving)} kWh · expected cost {inr(best?.expected_cost_inr)}.
+      <p>Empty-room scenario · <b>{best?.action}</b> · potential saving of {fmt(best?.saving)} kWh · expected cost {inr(best?.expected_cost_inr)}.
         {p != null && p >= 0.5 && best?.action === 'Keep running' && ' At this return risk the planner keeps the room on, so nobody is stranded.'}</p>
       <p className="muted small">Re-runs the expected-cost planner live. Nothing is stored or switched.</p>
     </> : <p className="muted small">{whatIf?.excluded?.length ? 'No switchable equipment: ' + whatIf.excluded.map(e => e.label + ' (' + e.reason + ')').join(', ') : 'No switchable equipment in this room.'}</p>}

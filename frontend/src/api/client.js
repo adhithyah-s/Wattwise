@@ -9,6 +9,17 @@ export function askPassword() {
 }
 
 export async function request(path, body, retried = false) {
+  return (await send(path, body, retried)).json();
+}
+
+// Keep the exact server representation for evidence downloads. Serializing a
+// parsed object again can change numeric types in a hashed impact snapshot.
+export async function requestSnapshot(path) {
+  const text = await (await send(path)).text();
+  return {text, report: JSON.parse(text)};
+}
+
+async function send(path, body, retried = false) {
   const options = {credentials: 'same-origin', headers: {}};
   if (body !== undefined) {
     options.method = 'POST';
@@ -27,7 +38,7 @@ export async function request(path, body, retried = false) {
   }
   if (response.status === 428 && !retried) {
     await askPassword();
-    return request(path, body, true);
+    return send(path, body, true);
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
@@ -35,7 +46,7 @@ export async function request(path, body, retried = false) {
     error.status = response.status;
     throw error;
   }
-  return response.json();
+  return response;
 }
 
 const ist = (opts) => new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Kolkata', ...opts});

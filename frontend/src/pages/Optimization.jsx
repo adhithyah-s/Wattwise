@@ -188,13 +188,17 @@ function Slider({label, value, min, max, step, onChange, show}) {
 }
 
 function WhatIf({revision}) {
-  const [v, setV] = useState({room: 'lab-a', p_return: null, tariff: 7.2, penalty: 50, hours: 2, labs: 40, classrooms: 150, kit_cost: 6000});
+  const [v, setV] = useState({room: 'lab-a', p_return: null, tariff: 7.2, penalty: 50, hours: 2, labs: 40, classrooms: 150, kit_cost: 6000, recovery: 1});
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
     const q = Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => k + '=' + encodeURIComponent(x)).join('&');
-    const timer = setTimeout(() => request('/what-if?' + q).then(r => { setD(r); setError(''); }).catch(e => setError(e.message)), 200);
-    return () => clearTimeout(timer);
+    let current = true;
+    setD(null);
+    const timer = setTimeout(() => request('/what-if?' + q).then(r => {
+      if (current) { setD(r); setError(''); }
+    }).catch(e => { if (current) setError(e.message); }), 200);
+    return () => { current = false; clearTimeout(timer); };
   }, [JSON.stringify(v), revision]);  // eslint-disable-line react-hooks/exhaustive-deps
   const set = key => value => setV(s => ({...s, [key]: value}));
   const p = v.p_return ?? (d ? d.inputs.observed_p_return : 0);
@@ -225,14 +229,15 @@ function WhatIf({revision}) {
         <div className="whatif-controls">
           <Slider label="Labs like Computer Lab A" value={v.labs} min={0} max={200} step={5} onChange={set('labs')} show={x => fmt(x, 0)}/>
           <Slider label="Classrooms like the timetable rooms" value={v.classrooms} min={0} max={500} step={10} onChange={set('classrooms')} show={x => fmt(x, 0)}/>
+          <Slider label="Share of avoidable use recovered" value={v.recovery} min={0} max={1} step={0.05} onChange={set('recovery')} show={pct}/>
           <Slider label="Kit and installation per room" value={v.kit_cost} min={1000} max={20000} step={500} onChange={set('kit_cost')} show={x => inr(x)}/>
         </div>
         {d && <div className="stats compact">
-          <Stat label="Avoidable energy" value={fmt(d.campus.annual_kwh, 0)} unit="kWh/yr" note={fmt(d.campus.annual_co2_kg / 1000, 1) + ' t CO₂ a year'}/>
-          <Stat label="Estimated energy savings" value={inr(d.campus.annual_inr)} unit="/yr" note={'at ₹' + fmt(v.tariff, 1) + '/kWh, ' + d.campus.teaching_days_per_year + ' teaching days'}/>
+          <Stat label="Projected energy reduction" value={fmt(d.campus.annual_kwh, 0)} unit="kWh/yr" note={fmt(d.campus.annual_co2_kg / 1000, 1) + ' t CO₂ a year'}/>
+          <Stat label="Projected cost reduction" value={inr(d.campus.annual_inr)} unit="/yr" note={'at ₹' + fmt(v.tariff, 1) + '/kWh, ' + d.campus.teaching_days_per_year + ' teaching days'}/>
           <Stat label="Payback" value={d.campus.payback_months == null ? '–' : fmt(d.campus.payback_months, 1)} unit="months" note={'kit cost ' + inr(d.campus.kit_total_inr)}/>
         </div>}
-        <p className="muted small">Bengaluru's mild climate means most teaching rooms run lights, fans and computers rather than air-conditioning, so switching off after class is the main lever here. {d && d.sources.kit}</p>
+        <p className="muted small">Full recovery assumes every eligible switch-off happens. Reduce the share to allow for missed actions and returning occupants. These figures use simulated demand and exclude fixed charges. {d && d.sources.kit}</p>
       </Card>
       <Card title="Peak demand and the maximum-demand charge" aside={<span className="muted">Next 24 h, 7 monitored rooms</span>}>
         {d && <>

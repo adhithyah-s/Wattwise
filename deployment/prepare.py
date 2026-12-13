@@ -10,13 +10,25 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from backend.app import forecasting
-from backend.app.auth import ADMIN_ROLE, hash_password
-from backend.app.main import reset
+from backend.app import demo_sessions, forecasting
+from backend.app.auth import ADMIN_ROLE, VIEWER_ROLE, hash_password
 from backend.app.storage import SCHEMA
 from backend.app.portable_model import Forest
 
 DEST = ROOT / ".vercel-deploy" / "wattwise-campus-console"
+
+
+def stage_demo_accounts(dest):
+    """Stage only the two public fictional roles, never a developer's account file."""
+    accounts = [
+        {"campus_id": "BMSIT-DEMO-ADMIN-01", "name": "Ananya Rao", "role": ADMIN_ROLE,
+         "password_hash": hash_password("WattWise-Demo-2026"), "fictional": True},
+        {"campus_id": "BMSIT-DEMO-VIEWER-01", "name": "Kiran Shetty", "role": VIEWER_ROLE,
+         "password_hash": hash_password("WattWise-Viewer-2026"), "fictional": True},
+    ]
+    folder = dest / "config"
+    folder.mkdir(exist_ok=True)
+    (folder / "admins.json").write_text(json.dumps({"admins": accounts}), encoding="utf-8")
 
 
 def export_tree(node):
@@ -34,11 +46,7 @@ def main():
     for source in (ROOT / "backend/app").glob("*.py"):
         shutil.copy2(source, app_dir / source.name)
     shutil.copytree(ROOT / "scenarios", DEST / "scenarios", dirs_exist_ok=True)
-    # Generate only the fictional account advertised on the public login page.
-    demo = {"campus_id": "BMSIT-DEMO-ADMIN-01", "name": "Ananya Rao", "role": ADMIN_ROLE,
-            "password_hash": hash_password("WattWise-Demo-2026")}
-    (DEST / "config").mkdir(exist_ok=True)
-    (DEST / "config/admins.json").write_text(json.dumps({"admins": [demo]}), encoding="utf-8")
+    stage_demo_accounts(DEST)
     shutil.copytree(ROOT / "frontend/dist", DEST / "public", dirs_exist_ok=True)
     models, metrics = forecasting.train()
     trees = {key: [export_tree(tree["tree_structure"]) for tree in model.dump_model()["tree_info"]]
@@ -56,7 +64,8 @@ def main():
     db.row_factory = sqlite3.Row
     try:
         db.executescript(SCHEMA)
-        reset(db)
+        demo_sessions.seed(db)
+        db.execute("PRAGMA user_version=1")
         db.commit()
         (app_dir / "seed.sqlite3.gz").write_bytes(gzip.compress(db.serialize()))
         # Compare the hosted and native predictors on the full evaluation week.
@@ -91,7 +100,7 @@ def main():
     }
     (DEST / "vercel.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     (DEST / ".vercelignore").write_text(".env*\n__pycache__/\n*.pyc\n", encoding="utf-8")
-    print(f"Staged {DEST.name}. All 2,016 exported model predictions matched.")
+    print(f"Staged {DEST.name}. All {len(models) * 7 * 96:,} exported model predictions matched.")
 
 
 if __name__ == "__main__":

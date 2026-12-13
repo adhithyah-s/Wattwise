@@ -116,7 +116,7 @@ def manual(owner,room,occupants,kw=None):
     return {"saved":True,"room":room,"occupants":occupants,"kw":kw,"time":entered.isoformat()}
 
 
-def merged_readings(db,owner,setup,uploaded):
+def merged_readings(db,owner,setup,uploaded, *, include_sources=False):
     initialize(db)
     allowed=rooms(setup)
     records={}
@@ -167,8 +167,9 @@ def merged_readings(db,owner,setup,uploaded):
     for record in ordered:
         record.pop("kw_received", None)
         record.pop("occupants_received", None)
-        record.pop("kw_source", None)
-        record.pop("occupants_source", None)
+        if not include_sources:
+            record.pop("kw_source", None)
+            record.pop("occupants_source", None)
     return ordered,current,devices
 
 

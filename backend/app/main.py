@@ -379,9 +379,10 @@ def _campus_extrapolation(db, run, now):
     lab_kwh = lab * config.CAMPUS_SIMILAR_LABS * per_year
     room_kwh = room * config.CAMPUS_SIMILAR_CLASSROOMS * per_year
     return {"teaching_days_per_semester": teaching, "teaching_days_per_year": per_year,
-            "lab": {"avoidable_kwh_per_room_day": round(lab, 3), "observed_room_days": lab_days,
+            "basis": "simulated", "verified": False,
+            "lab": {"avoidable_kwh_per_room_day": lab, "observed_room_days": lab_days,
                     "similar_rooms": config.CAMPUS_SIMILAR_LABS, **config.impact(lab_kwh)},
-            "classroom": {"avoidable_kwh_per_room_day": round(room, 3), "observed_room_days": room_days,
+            "classroom": {"avoidable_kwh_per_room_day": room, "observed_room_days": room_days,
                           "similar_rooms": config.CAMPUS_SIMILAR_CLASSROOMS, **config.impact(room_kwh)},
             "total": config.impact(lab_kwh + room_kwh),
             "assumptions": [
@@ -550,7 +551,8 @@ def what_if(room: str = "lab-a", p_return: Optional[float] = Query(None, ge=0, l
             penalty: float = Query(config.COMFORT_PENALTY_INR, ge=0, le=1000),
             hours: float = Query(2.0, ge=0.5, le=6), labs: int = Query(int(config.CAMPUS_SIMILAR_LABS), ge=0, le=1000),
             classrooms: int = Query(int(config.CAMPUS_SIMILAR_CLASSROOMS), ge=0, le=5000),
-            kit_cost: float = Query(config.KIT_COST_INR_PER_ROOM, ge=0, le=100000), admin=Admin):
+            kit_cost: float = Query(config.KIT_COST_INR_PER_ROOM, ge=0, le=100000),
+            recovery: float = Query(1, ge=0, le=1), admin=Admin):
     """Read-only what-if: re-run the planner and the campus business case with changed assumptions.
     Nothing is stored and no equipment changes."""
     if room not in ROOMS:
@@ -577,16 +579,16 @@ def what_if(room: str = "lab-a", p_return: Optional[float] = Query(None, ge=0, l
         days = extra["teaching_days_per_year"]
         lab_kwh = extra["lab"]["avoidable_kwh_per_room_day"] * labs * days
         room_kwh = extra["classroom"]["avoidable_kwh_per_room_day"] * classrooms * days
-        annual_kwh = lab_kwh + room_kwh
+        annual_kwh = (lab_kwh + room_kwh) * recovery
         annual_inr = annual_kwh * tariff
         kit_total = kit_cost * (labs + classrooms)
         issued = json.loads(db.execute("SELECT series FROM forecasts WHERE run=? AND issue=?", (run, iso(now))).fetchone()[0])
         demand = peak_demand(issued, tariff)
         return {"run": run, "clock": iso(now), "room": room, "room_name": spec["name"],
                 "inputs": {"p_return": round(p, 3), "observed_p_return": round(history["p_return"], 3), "history": history,
-                           "tariff": tariff, "penalty": penalty, "hours": hours, "labs": labs, "classrooms": classrooms, "kit_cost": kit_cost},
+                           "tariff": tariff, "penalty": penalty, "hours": hours, "labs": labs, "classrooms": classrooms, "kit_cost": kit_cost, "recovery": recovery},
                 "plans": plans, "selected": plans[0]["action"] if plans else "Keep running", "excluded": excluded,
-                "campus": {"annual_kwh": round(annual_kwh, 1), "annual_inr": round(annual_inr), "annual_co2_kg": round(annual_kwh * config.EMISSION_KG_PER_KWH),
+                "campus": {"basis": "simulated", "verified": False, "annual_kwh": round(annual_kwh, 1), "annual_inr": round(annual_inr), "annual_co2_kg": round(annual_kwh * config.EMISSION_KG_PER_KWH),
                            "kit_total_inr": round(kit_total), "payback_months": round(kit_total / (annual_inr / 12), 1) if annual_inr > 0 else None,
                            "teaching_days_per_year": days},
                 "demand": demand, "sources": config.SOURCES,

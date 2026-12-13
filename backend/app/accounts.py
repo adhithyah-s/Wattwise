@@ -412,13 +412,14 @@ def set_count(body: RoomCount, owner=Depends(analyst)):
     return live.manual(owner, body.room, body.occupants, body.kw)
 
 
-def _campus_data(db, owner):
+def _campus_data(db, owner, *, include_sources=False):
     row = db.execute("SELECT setup,revision FROM analyst_accounts WHERE campus_id=?", (owner,)).fetchone()
     if not row:
         raise HTTPException(404, "Campus account no longer exists.")
     setup = json.loads(row["setup"])
     tables = {k: list(csv.DictReader(io.StringIO(v.strip().lstrip("\ufeff")))) for k, v in setup["datasets"].items()}
-    tables["readings"], signals, devices = live.merged_readings(db, owner, setup, tables.get("readings", []))
+    tables["readings"], signals, devices = live.merged_readings(db, owner, setup, tables.get("readings", []),
+                                                               include_sources=include_sources)
     # The merge orders all sources newest first, including count-only events.
     latest = {}
     for reading in tables["readings"]:
@@ -470,6 +471,13 @@ def weekly_projection(readings):
             if issued < target <= issued + timedelta(days=1):
                 projection.append({"room": r["room"], "interval_end": target.isoformat(), "baseline_kw": r["kw"]})
     return projection
+
+
+@router.get("/api/account/pilot")
+def pilot_report(room: str, control: str, start: date | None = None, end: date | None = None,
+                 owner=Depends(analyst)):
+    from .pilot import report
+    return report(owner, room, control, start, end)
 
 
 @router.get("/api/account/workspace")

@@ -1,4 +1,4 @@
-"""Store the single-operator demo as a versioned SQLite snapshot in private Blob."""
+"""Store the hosted demo as a versioned SQLite snapshot in private Blob."""
 import gzip
 import os
 import sqlite3
@@ -30,6 +30,13 @@ def _norm(tag):
 # version), and a concurrent writer may commit between the two reads. Retry with a cache-busting query and
 # fresh metadata until both agree, instead of failing the request (this used to surface at login).
 LOAD_ATTEMPTS = 8
+
+
+class SnapshotConflict(HTTPException):
+    """The conditional upload was refused. The candidate never became current."""
+
+    def __init__(self):
+        super().__init__(409, "The simulation changed in another window. Refresh and try again.")
 
 
 def load_snapshot(client, attempts=LOAD_ATTEMPTS, sleep=time.sleep):
@@ -72,7 +79,7 @@ def store_snapshot(client, payload, etag):
         headers["x-if-match"] = etag
     response = client.put(BLOB_API, params={"pathname": OBJECT_NAME}, headers=headers, content=payload)
     if response.status_code in (409, 412):
-        raise HTTPException(409, "The simulation changed in another window. Refresh and try again.")
+        raise SnapshotConflict()
     response.raise_for_status()
 
 

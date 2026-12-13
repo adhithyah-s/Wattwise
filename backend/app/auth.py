@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Depends, HTTPException, Request, Response
 
 from .storage import ROOT, transaction
+from .hosted_storage import SnapshotConflict
 from . import demo_sessions
 
 COOKIE = "wattwise_session"
@@ -90,48 +91,80 @@ def find_account(db, campus_id):
     return {**dict(row), "role": ANALYST_ROLE} if row else None
 
 
+def _auth_write(operation):
+    """Retry only a rejected conditional upload, never an ambiguous network failure.
+
+    A fresh transaction rechecks permissions, throttling and the current state.
+    Do not use this for actions with external effects or user-facing conflicts.
+    """
+    started = time.monotonic()
+    for attempt in range(5):
+        try:
+            with transaction(True) as db:
+                return operation(db)
+        except SnapshotConflict as conflict:
+            if attempt == 4 or time.monotonic() - started >= 25:
+                raise HTTPException(503, "The sign-in service is busy. Try again shortly.",
+                                    headers={"Retry-After": "2"}) from conflict
+            time.sleep((50 + secrets.randbelow(100)) * 2**attempt / 1000)
+
+
 def login(campus_id, password, response: Response, client="local", request: Request = None):
     campus_id = (campus_id or "").strip().upper()[:64]
-    with transaction(True) as db:
+
+    def authenticate(db):
         if _throttled(db, campus_id, client):
             raise HTTPException(429, "Too many failed attempts. Wait 15 minutes and try again.")
         account = find_account(db, campus_id)
-    # Always run one hash check so unknown IDs take as long as known ones.
-    stored = account["password_hash"] if account else hash_password("unused", "00" * 16)
-    if not verify_password(password or "", stored) or not account or account.get("role") not in (ADMIN_ROLE, VIEWER_ROLE, ANALYST_ROLE):
-        with transaction(True) as db:
+        stored = account["password_hash"] if account else f"pbkdf2_sha256${ITERATIONS}${'00' * 16}${'00' * 32}"
+        if not verify_password(password or "", stored) or not account or account.get("role") not in (ADMIN_ROLE, VIEWER_ROLE, ANALYST_ROLE):
             db.execute("INSERT INTO login_attempts VALUES (?,?,?)", (campus_id, client, time.time()))
+            return None
+        return _new_session(db, account)
+
+    # Commit either the failed attempt or the new session before returning a response.
+    session = _auth_write(authenticate)
+    if session is None:
         raise HTTPException(401, "Account ID or password is incorrect.")
-    return issue_session(account, response, request)
+    return _signed_in(response, request, session)
 
 
 def issue_session(account, response, request, *, institutional=None):
+    session = _auth_write(lambda db: _new_session(db, account, institutional))
+    return _signed_in(response, request, session)
+
+
+def _new_session(db, account, institutional=None):
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
     if institutional:
         token = "oidc." + token
     issued = now()
-    with transaction(True) as db:
-        if institutional:
-            public_id, binding = institutional
-            linked = db.execute("SELECT account FROM analyst_directory WHERE public_id=?", (public_id,)).fetchone()
-            account = find_account(db, linked[0]) if linked else None
-            if not account or account["role"] != ANALYST_ROLE:
-                raise HTTPException(403, "No approved analyst link.")
-        campus_id = account["campus_id"]
-        # Purge expired and idle sessions so the table never accumulates stale tokens.
-        db.execute("""UPDATE demo_sessions SET touched=(SELECT last_seen FROM sessions WHERE token=demo_sessions.token)
-                      WHERE token IN (SELECT token FROM sessions WHERE expires <= ? OR last_seen <= ?)""",
-                   (issued.isoformat(), (issued - IDLE).isoformat()))
-        db.execute("DELETE FROM sessions WHERE expires <= ? OR last_seen <= ?",
-                   (issued.isoformat(), (issued - IDLE).isoformat()))
-        db.execute("DELETE FROM login_attempts WHERE campus_id=?", (campus_id,))
-        db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?)",
-                   (hashlib.sha256(token.encode()).hexdigest(), campus_id, csrf, issued.isoformat(),
-                    issued.isoformat(), (issued + ABSOLUTE).isoformat()))
-        if institutional:
-            db.execute("INSERT INTO oidc_sessions VALUES(?,?)", (hashlib.sha256(token.encode()).hexdigest(), binding))
-        if account.get("role") in (ADMIN_ROLE, VIEWER_ROLE):
-            demo_sessions.begin(db, hashlib.sha256(token.encode()).hexdigest(), issued)
+    if institutional:
+        public_id, binding = institutional
+        linked = db.execute("SELECT account FROM analyst_directory WHERE public_id=?", (public_id,)).fetchone()
+        account = find_account(db, linked[0]) if linked else None
+        if not account or account["role"] != ANALYST_ROLE:
+            raise HTTPException(403, "No approved analyst link.")
+    campus_id = account["campus_id"]
+    # Purge expired and idle sessions so the table never accumulates stale tokens.
+    db.execute("""UPDATE demo_sessions SET touched=(SELECT last_seen FROM sessions WHERE token=demo_sessions.token)
+                  WHERE token IN (SELECT token FROM sessions WHERE expires <= ? OR last_seen <= ?)""",
+               (issued.isoformat(), (issued - IDLE).isoformat()))
+    db.execute("DELETE FROM sessions WHERE expires <= ? OR last_seen <= ?",
+               (issued.isoformat(), (issued - IDLE).isoformat()))
+    db.execute("DELETE FROM login_attempts WHERE campus_id=?", (campus_id,))
+    db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?)",
+               (hashlib.sha256(token.encode()).hexdigest(), campus_id, csrf, issued.isoformat(),
+                issued.isoformat(), (issued + ABSOLUTE).isoformat()))
+    if institutional:
+        db.execute("INSERT INTO oidc_sessions VALUES(?,?)", (hashlib.sha256(token.encode()).hexdigest(), binding))
+    if account.get("role") in (ADMIN_ROLE, VIEWER_ROLE):
+        demo_sessions.begin(db, hashlib.sha256(token.encode()).hexdigest(), issued)
+    return account, token, csrf, issued
+
+
+def _signed_in(response, request, session):
+    account, token, csrf, issued = session
     response.set_cookie(COOKIE, token, httponly=True, samesite="strict", path="/",
                         secure=bool(request and secure_cookie(request)), max_age=int(ABSOLUTE.total_seconds()))
     return public(account, csrf, issued + IDLE)
@@ -197,10 +230,11 @@ def require_account(request: Request):
 def logout(request: Request, response: Response):
     token = request.cookies.get(COOKIE)
     if token:
-        with transaction(True) as db:
+        def remove_session(db):
             digest = hashlib.sha256(token.encode()).hexdigest()
             db.execute("UPDATE demo_sessions SET touched=? WHERE token=?", (now().isoformat(), digest))
             db.execute("DELETE FROM sessions WHERE token=?", (digest,))
+        _auth_write(remove_session)
     response.delete_cookie(COOKIE, path="/")
     return {"signed_out": True}
 

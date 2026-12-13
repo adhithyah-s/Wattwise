@@ -29,6 +29,13 @@ def review(report, readings, pairs):
         if key in choices or not row["control"].strip() or row["control"].strip() == key[0]:
             raise ValueError("Each action needs one distinct comparison room.")
         choices[key] = row["control"].strip()
+    pilot = report.get("pilot")
+    if pilot:
+        if pilot["status"] != "review_required" or not pilot.get("adjusted"):
+            return dict(status="incomplete", verified=False, reconciliation=check, adjusted_kwh=None)
+        if any(room != pilot["room"] or c != pilot["control"] for (room, _), c in choices.items()):
+            raise ValueError("The comparison rooms differ from the pilot snapshot.")
+        recorded = {stamp(e["time"]): e for e in pilot["events"]}
     decisions = [r for r in report["decisions"] if r["state"] == "switched_off"]
     expected = {(r["room"], stamp(r["time"])) for r in decisions}
     if set(choices) != expected or len(expected) != len(decisions):
@@ -62,6 +69,14 @@ def review(report, readings, pairs):
                evidence.get((control, t)) != ("0", "0", "0") for t in slots):
             excluded["occupancy_schedule_or_operator_evidence"] += 1
             continue
+        if pilot:
+            record = recorded[start]
+            supplied = [(stamp(row["end"]), Decimal(str(row["room_kw"])), Decimal(str(row["control_kw"])))
+                        for row in record["intervals"]]
+            expected_values = [(t, values[room, t], values[control, t]) for t in slots]
+            if supplied != expected_values or Decimal(str(record["control_baseline_kw"])) != values[control, baseline]:
+                return dict(status="mismatch", verified=False, reconciliation=check, adjusted_kwh=None,
+                            reason="Independent meter intervals differ from the pilot snapshot.")
         if any((control, t) in consumed for t in slots):
             raise ValueError("A comparison interval was reused across decisions.")
         consumed.update((control, t) for t in slots)
@@ -73,6 +88,9 @@ def review(report, readings, pairs):
                             raw_kwh=_round(raw), control_change_kwh=_round(trend),
                             adjusted_kwh=_round(raw - trend)))
     complete = not excluded and check["status"] == "matched" and bool(details)
+    if pilot and complete and _round(adjusted) != pilot["adjusted"]["kwh"]:
+        return dict(status="mismatch", verified=False, reconciliation=check, adjusted_kwh=None,
+                    reason="Adjusted energy differs from the pilot snapshot.")
     return dict(status="review_required" if complete else "incomplete", verified=False,
                 reconciliation=check, excluded=dict(excluded), pairs=details,
                 adjusted_kwh=_round(adjusted) if complete else None,

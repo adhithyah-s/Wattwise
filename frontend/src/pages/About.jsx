@@ -74,6 +74,10 @@ export function System() {
       <Stat label="Tests" value="250+" note="Run on every push in GitHub Actions"/>
     </div>
     <div className="grid two">
+      <Card title="Concurrent use in a local test">
+        <p>50 simultaneous demo sessions completed 400 requests with no failures on a temporary PostgreSQL database. Half the users were viewers. Each session had its own simulation.</p>
+        <p className="small muted">95% of logins took at most 4.44 s. This in-process test used synthetic rooms and excluded internet latency, Vercel and Blob storage. Hosted capacity is still unverified.</p>
+      </Card>
       <Card title="How it scales from 7 rooms to many campuses">
         <ul className="small">
           <li><b>Per-room models train independently</b>, so training is embarrassingly parallel across a job queue.</li>
