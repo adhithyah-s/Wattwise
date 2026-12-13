@@ -324,3 +324,22 @@ code.key { word-break: break-all; }
 .recovery-code { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .recovery-code code { font-size: 20px; letter-spacing: .08em; padding: 8px 12px; background: var(--surface-2, #f1f4f8); border-radius: 6px; }
 .flag-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+
+/* Phones: stack the simulation controls in an even grid and keep sub-tabs on one scrollable row. */
+@media (max-width: 600px) {
+  .simbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .simbar > span:not(.pill):not(.notice), .simbar .notice, .simbar select { grid-column: 1 / -1; }
+  .simbar .pill.sim { justify-self: start; }
+  .simbar .spacer { display: none; }
+  .simbar select { width: 100%; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+  .simbar button { width: 100%; min-height: 38px; }
+  .simbar button.primary { grid-column: 1 / -1; order: 10; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: 0 0 auto; white-space: nowrap; }
+}
+@media (max-width: 600px) {
+  .page { grid-template-columns: minmax(0, 1fr); }
+  .page-head, .page-head > * { min-width: 0; max-width: 100%; }
+  .simbar button { text-align: center; justify-content: center; }
+}
