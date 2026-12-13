@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 CREATE INDEX IF NOT EXISTS login_attempts_id ON login_attempts(campus_id, time);
 CREATE INDEX IF NOT EXISTS readings_room_time ON readings(run, room, time);
+CREATE TABLE IF NOT EXISTS real_readings (
+ meter TEXT, interval_end TEXT, kw REAL, source TEXT, received TEXT, PRIMARY KEY(meter, interval_end)
+);
 CREATE TABLE IF NOT EXISTS forecasts (
  run TEXT, issue TEXT, series TEXT NOT NULL, PRIMARY KEY(run,issue)
 );

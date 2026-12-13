@@ -224,6 +224,10 @@ END $$;
 CREATE TRIGGER clear_reports AFTER DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION report_cleanup();
 CREATE TRIGGER clear_run_reports AFTER DELETE ON demo_sessions FOR EACH ROW EXECUTE FUNCTION report_cleanup();
 
+-- v3.6: the real meter's ingested readings (same columns as SQLite).
+CREATE TABLE real_readings (meter TEXT, interval_end TEXT, kw DOUBLE PRECISION, source TEXT, received TEXT,
+ PRIMARY KEY(meter, interval_end));
+
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ww_runtime FROM PUBLIC;
 GRANT USAGE ON SCHEMA ww_runtime TO wattwise_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ww_runtime TO wattwise_app;

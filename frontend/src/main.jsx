@@ -100,6 +100,11 @@ function SimulationBar({sim}) {
       <option value="16:30">16:30 · Computer Lab A workstations left on</option>
       <option value="18:30">18:30 · after the Lab A case</option>
     </select>
+    <button disabled={!clock || busy} title="Reset the simulation, run to 16:30 IST and open the campus twin" onClick={async () => {
+      if (!await act('/simulation/reset', clock, 'Demo mode: fresh run.')) return;
+      const o = await request('/overview').catch(() => null);
+      if (o && await act('/simulation/jump', {run: o.run, clock: o.clock, until: '16:30'}, 'Demo mode: 16:30 IST, Computer Lab A left on.')) go('/dashboard/twin');
+    }}>Demo mode</button>
     <button className="primary" disabled={!clock || busy} onClick={() => act('/simulation/advance', clock)}>Advance 15 min</button>
   </div>;
 }

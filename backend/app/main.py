@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
@@ -13,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import ask as asker, real_meter, tod
 from . import actions, auth, campus_plan, college, config, consolidation, demo_sessions, forecasting, ingestion, insights, planner
 from .agent import explain
 from .live import weather, weather_worker
@@ -84,8 +86,32 @@ SECURITY_HEADERS = {
 }
 
 
+READ_LIMIT = int(os.getenv("WATTWISE_READ_LIMIT_PER_MINUTE", "600"))
+_reads = {}
+
+
+def _read_limited(request):
+    """Basic read rate limit per client (sliding one-minute window), so the API cannot be scraped quickly.
+    In memory per instance: logins have a separate database-backed throttle."""
+    if request.method != "GET" or not request.url.path.startswith("/api/"):
+        return False
+    client = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+    now = time.monotonic()
+    hits = [t for t in _reads.get(client, ()) if now - t < 60]
+    hits.append(now)
+    _reads[client] = hits
+    if len(_reads) > 10_000:
+        _reads.clear()
+    return len(hits) > READ_LIMIT
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    if _read_limited(request):
+        response = JSONResponse({"detail": "Too many requests. Wait a minute and try again."}, status_code=429)
+        for key, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(key, value)
+        return response
     try:
         response = await call_next(request)
     except Exception:
@@ -387,7 +413,11 @@ def overview_weather(admin=Admin):
 @app.get("/api/overview")
 def overview(admin=Admin):
     with transaction() as db:
-        row = demo_sessions.current(db, admin)
+        return _overview_data(db, demo_sessions.current(db, admin))
+
+
+def _overview_data(db, row):
+    if True:
         run,clock = row["id"],row["clock"]
         now = datetime.fromisoformat(clock)
         rooms = [room_data(db,run,k,now) for k in ROOMS]
@@ -648,10 +678,69 @@ def recommendation(db, rid, admin):
     return rec
 
 
+def with_tod(data):
+    """Value each plan's saving at the time-of-day tariff and hourly carbon, spread evenly over its horizon."""
+    try:
+        start, end = datetime.fromisoformat(data["issued"]), datetime.fromisoformat(data["horizon"])
+    except (KeyError, TypeError, ValueError):
+        return data
+    slots = []
+    t = start
+    while t < end:
+        slots.append(t)
+        t += STEP
+    for plan in data.get("plans", []):
+        saving = plan.get("saving") or 0
+        if slots and saving:
+            plan["tod"] = tod.interval_value([(s, saving / len(slots)) for s in slots])
+            plan["tod"]["band"] = tod.band(slots[0])
+    return data
+
+
 @app.get("/api/recommendations/{rid}")
 def get_recommendation(rid: str, admin=Admin):
     with transaction() as db:
-        return explain(recommendation(db,rid,admin))
+        return with_tod(explain(recommendation(db,rid,admin)))
+
+
+@app.get("/api/tod")
+def tod_profile(admin=Admin):
+    return tod.profile()
+
+
+@app.get("/api/real-meter")
+def real_meter_view(admin=Admin):
+    """The one real meter: replayed UNICON readings ingested up to the simulation clock, forecast, flag and plan."""
+    with transaction() as db:
+        row = demo_sessions.current(db, admin)
+        return real_meter.view(db, datetime.fromisoformat(row["clock"]))
+
+
+@app.get("/api/ask")
+def ask_view(q: str = Query("", max_length=200), admin=Admin):
+    """Read-only question layer: fixed patterns over stored numbers. No language model."""
+    with transaction() as db:
+        row = demo_sessions.current(db, admin)
+        run, now = row["id"], datetime.fromisoformat(row["clock"])
+        cache = {}
+
+        def once(key, fn):
+            return lambda: cache[key] if key in cache else cache.setdefault(key, fn())
+
+        def peak():
+            issued = json.loads(db.execute("SELECT series FROM forecasts WHERE run=? AND issue=?", (run, iso(now))).fetchone()[0])
+            return peak_demand(issued, config.TARIFF_INR_PER_KWH)
+
+        ctx = {"overview": once("o", lambda: _overview_data(db, row)),
+               "insights": once("i", lambda: {"waste": insights.waste_by_cause(db, run, now)}),
+               "optimization": once("p", lambda: {"pending": [dict(explain(r), room_name=ROOMS[r["room"]]["name"]) for r in db.execute(
+                   "SELECT * FROM recommendations WHERE run=? AND status='pending'", (run,)).fetchall()]}),
+               "evaluation": once("e", lambda: forecasting.train()[1]),
+               "peak": once("k", peak),
+               "real": once("r", lambda: real_meter.view(db, now))}
+        result = asker.answer(q, ctx)
+        result["question"] = q
+        return result
 
 
 @app.post("/api/recommendations/{rid}/decision")
@@ -827,6 +916,41 @@ async def ingest_readings(request: Request):
             return {"source": source, **ingestion.ingest(db, rows, source, allowed)}
         except ValueError as e:
             raise HTTPException(413, str(e)) from e
+
+
+class RealReading(BaseModel):
+    interval_end: datetime
+    kw: float
+
+
+class RealBatch(BaseModel):
+    readings: list[RealReading] = Field(max_length=5000)
+
+
+@app.post("/api/ingest/real-meter")
+def ingest_real_meter(batch: RealBatch, admin=Admin):
+    """Stream readings for the real meter (admin session + CSRF). Same checks as the replay: 15-minute boundary,
+    not in the future, plausible range, idempotent by interval. Conflicting values are refused, never overwritten."""
+    now = datetime.now(ingestion.IST)
+    out = {"accepted": 0, "duplicates": 0, "rejected": 0, "reasons": {}}
+    with transaction(True) as db:
+        for r in batch.readings:
+            t = r.interval_end.astimezone(ingestion.IST) if r.interval_end.tzinfo else None
+            reason = "interval_end must include a timezone offset" if t is None else real_meter.validate(t, r.kw, now)
+            if not reason:
+                old = db.execute("SELECT kw FROM real_readings WHERE meter=? AND interval_end=?", (real_meter.METER, t.isoformat())).fetchone()
+                if old and old[0] == r.kw:
+                    out["duplicates"] += 1
+                    continue
+                if old:
+                    reason = "Conflicts with an existing reading for this interval"
+                else:
+                    db.execute("INSERT INTO real_readings VALUES (?,?,?,?,?)", (real_meter.METER, t.isoformat(), r.kw, "admin:" + admin["campus_id"], now.isoformat()))
+                    out["accepted"] += 1
+                    continue
+            out["rejected"] += 1
+            out["reasons"][reason] = out["reasons"].get(reason, 0) + 1
+    return out
 
 
 @app.get("/api/data-quality")

@@ -1,0 +1,32 @@
+# Local production-shaped stack: WattWise on PostgreSQL.
+#   docker compose up --build      -> http://localhost:8000
+# Uses the versioned schema (scripts/phase3_runtime_v1.sql) installed by the database owner, and a
+# separate non-owner runtime role, as described in docs/PHASE_3C_INTEGRATIONS.md.
+# The passwords below are local development defaults: set POSTGRES_PASSWORD and WATTWISE_APP_PASSWORD for anything else.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: wattwise
+      POSTGRES_USER: wattwise_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-owner-only}
+      WATTWISE_APP_PASSWORD: ${WATTWISE_APP_PASSWORD:-local-app-only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/00-role.sh:/docker-entrypoint-initdb.d/00-role.sh:ro
+      - ./scripts/phase3_runtime_v1.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wattwise_owner -d wattwise"]
+      interval: 3s
+      retries: 20
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WATTWISE_POSTGRES_DSN: postgresql://wattwise_app:${WATTWISE_APP_PASSWORD:-local-app-only}@db:5432/wattwise
+    ports:
+      - "8000:8000"
+volumes:
+  pgdata:

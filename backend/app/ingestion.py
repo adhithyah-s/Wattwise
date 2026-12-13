@@ -134,7 +134,21 @@ def ingest(db, rows, source, allowed_rooms=None, now=None):
         room = str(raw.get("room", "")).strip() if isinstance(raw, dict) else ""
         db.execute("INSERT INTO quarantine VALUES (?,?,?,?,?,?)",
                    (received, source, index, room if room in ROOMS else "", None, reason))
+    summary["retention"] = purge(db, now)
     return summary
+
+
+RETENTION_DAYS = int(os.getenv("WATTWISE_RETENTION_DAYS", "400"))
+
+
+def purge(db, now=None, days=None):
+    """Retention: delete raw ingested readings and quarantine records older than the retention window.
+    Runs on every ingest batch, so stored operational data never outlives the documented period."""
+    now = now or datetime.now(timezone.utc).astimezone(IST)
+    cutoff = (now - timedelta(days=RETENTION_DAYS if days is None else days)).isoformat()
+    removed = db.execute("DELETE FROM measurements WHERE interval_end < ?", (cutoff,)).rowcount
+    removed += db.execute("DELETE FROM quarantine WHERE received < ?", (cutoff,)).rowcount
+    return {"cutoff": cutoff, "removed": removed, "retention_days": RETENTION_DAYS if days is None else days}
 
 
 def redact_legacy(db):

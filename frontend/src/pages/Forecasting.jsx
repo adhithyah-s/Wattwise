@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {fmt, kw, kwh, stamp, time, date, inr, co2, pct, request, AuthError} from '../api/client';
-import {Loader, Card, Stat, Tag, Tabs} from '../components/common';
+import {Loader, Card, Stat, Tag, Tabs, Method} from '../components/common';
 import {LineChart, BarChart} from '../components/charts';
 
 // Each room is a separate server request, and on the hosted build every request has to load the
@@ -65,6 +65,7 @@ function Body({d, room}) {
         series={[{key: 'actual', label: 'Actual (simulated meter)', color: '#191919'}, {key: 'predicted', label: 'LightGBM forecast', color: '#257de0'},
                  {key: 'baseline', label: 'Weekly baseline (same room, same time)', color: '#f47230', dash: true}]}/>
       <p className="muted small">{room === 'all' ? 'Select a single room to see its 80% prediction interval. ' : ''}{d.guardrail} Right of the marker: the 96 predictions issued at {time(d.issued)} IST. Left: reconstructed model estimates for past intervals, alongside actual readings.</p>
+      <Method title="Why the uncertainty band can be trusted">We don't just predict, we promise calibrated uncertainty, so an operator knows when to trust the forecast. Raw quantile models covered only about 70–78% of held-out readings with their "80%" band. Split-conformal calibration on a separate week widens the band just enough, and coverage moves to 75–84%. The same method on the real La Trobe meter (Dashboard → Real meter) lifts coverage from about 66% to 90%.</Method>
     </Card>
     <div className="grid two">
       <Card title="Held-out error (MAE)" aside={<span className="muted">kW, lower is better</span>}>

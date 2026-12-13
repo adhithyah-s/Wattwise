@@ -45,3 +45,12 @@ The `sensitivity` table shows that each of the three plans wins under different 
 The separate analyst model in `backend/app/account_model.py` was evaluated on one [UNICON university meter](https://github.com/CDAC-lab/UNICON) from La Trobe University. Across 188 eligible days and 18,048 predictions, mean absolute error was 15.97 kW against 19.86 kW for the previous week. The 19.6% reduction concerns forecast error only. The earlier audit reproduced at 19.2% across 215 days. All shared predictions matched exactly. The difference comes from excluding days with gaps in the latest 192 readings.
 
 See the [reproducible benchmark and limitations](docs/evaluation/unicon/README.md) for the paired day-level intervals, clock sensitivity, method and daily results. The first daily peak was within 15 minutes of the actual peak on only 11 of 188 days, compared with 19 days for the weekly baseline. Use the curve for planning and verify current conditions. Data from [Moraliyage et al., HSI 2022](https://doi.org/10.1109/HSI55341.2022.9869498).
+
+## Real meter (v3.6)
+
+- **Data:** UNICON open dataset (Moraliyage et al., HSI 2022, doi:10.1109/HSI55341.2022.9869498), La Trobe University meter 5, 15-minute demand, 29 Jul to 23 Oct 2019 (8,272 intervals). File `scenarios/real/unicon_meter5.csv`, from `data/nmi_consumption_sub.csv` at commit 40173d7. The repository states no licence; the data is cited as a published academic dataset.
+- **Replay:** each simulation date maps to the real date with the same weekday (offset 2,611 days). Only readings up to the simulation clock are ingested, with the device checks.
+- **Model:** LightGBM (50th, 10th and 90th percentile) on time of day, weekday, weekend, same time last week and same time yesterday. Trained only on stored readings before the forecast day.
+- **Evaluation (demo day, Thu 10 Dec 2026 = Thu 17 Oct 2019):** fit on weeks before 26 Nov, calibrate the interval on 26 Nov–2 Dec, test on 3–9 Dec (672 intervals). MAE 16.0 kW against 22.2 kW for same-time-last-week (27.9% lower). 80% interval coverage 65.9% raw, 90.2% after split-conformal calibration.
+- **Waste flag:** after-hours (before 07:00, after 19:00, weekends) demand above 1.15 × the 20th percentile of the past four weeks' after-hours readings. It is a heuristic; the building's true base load and schedule are unknown.
+- **Limits:** one building, one season, no occupancy or timetable for this building. A replay cannot be switched, so no saving is claimed for it.

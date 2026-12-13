@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {fmt, kw, kwh, stamp, time, inr, co2, impact, pct, request} from '../api/client';
-import {useData, Loader, Card, Stat, Status, Tag, Tabs} from '../components/common';
+import {useData, Loader, Card, Stat, Status, Tag, Tabs, Method} from '../components/common';
 import {BarChart} from '../components/charts';
 
 export default function Optimization(props) {
@@ -8,9 +8,14 @@ export default function Optimization(props) {
   const whatIf = props.path[1] === 'what-if';
   const schedule = props.path[1] === 'schedule';
   const consolidate = props.path[1] === 'timetable';
+  const tonight = props.path[1] === 'tonight';
   const state = useData('/optimization', props.revision);
-  const tabs = <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/schedule', 'Campus schedule'], ['/optimization/timetable', 'Timetable consolidation'], ['/optimization/what-if', 'What-if simulator'], ['/optimization/history', 'Action history']]}
-    current={history ? '/optimization/history' : whatIf ? '/optimization/what-if' : schedule ? '/optimization/schedule' : consolidate ? '/optimization/timetable' : '/optimization'}/>;
+  const tabs = <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/tonight', "Tonight's list"], ['/optimization/schedule', 'Campus schedule'], ['/optimization/timetable', 'Timetable consolidation'], ['/optimization/what-if', 'What-if simulator'], ['/optimization/history', 'Action history']]}
+    current={tonight ? '/optimization/tonight' : history ? '/optimization/history' : whatIf ? '/optimization/what-if' : schedule ? '/optimization/schedule' : consolidate ? '/optimization/timetable' : '/optimization'}/>;
+  if (tonight) return <>
+    <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>Tonight's switch-off list</h1></div>{tabs}</div>
+    <Tonight state={state} revision={props.revision}/>
+  </>;
   if (consolidate) return <>
     <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>Timetable consolidation</h1></div>{tabs}</div>
     <Consolidation revision={props.revision}/>
@@ -78,10 +83,11 @@ function Recommendation({rec, act, busy}) {
           series={[{key: 'kwh', label: 'Predicted energy', color: '#257de0'}, {key: 'saving', label: 'Estimated saving', color: '#00b894'}]}/>
       </div>
     </div>
-    <div className="scroll"><table><thead><tr><th>Plan</th><th>Predicted energy (nobody returns)</th><th>Estimated saving</th><th>Saving in ₹ · CO₂</th><th>Expected energy (with return risk)</th><th>P(someone returns to switched-off kit)</th><th>Comfort-impact score</th><th>Expected total cost</th><th>What happens</th></tr></thead><tbody>
+    <div className="scroll"><table><thead><tr><th>Plan</th><th>Predicted energy (nobody returns)</th><th>Estimated saving</th><th>Saving in ₹ · CO₂</th><th>Expected energy (with return risk)</th><th>P(someone returns to switched-off kit)</th><th>Comfort-impact score</th><th>Expected total cost</th><th>At time-of-day tariff and hourly carbon</th><th>What happens</th></tr></thead><tbody>
       {rec.plans.slice().sort((a, b) => b.kwh - a.kwh).map(p => <tr key={p.action} className={p.selected ? 'selected' : ''}>
         <td>{p.action}{p.selected && <span className="pill verified">Selected</span>}</td><td>{kwh(p.kwh)}</td><td>{kwh(p.saving)}</td><td>{impact(p.impact)}</td>
-        <td>{kwh(p.expected_kwh)}</td><td>{pct(p.p_disrupt)}</td><td>{comfort(p)}</td><td><b>{inr(p.expected_cost_inr)}</b></td><td>{p.note}</td></tr>)}</tbody></table></div>
+        <td>{kwh(p.expected_kwh)}</td><td>{pct(p.p_disrupt)}</td><td>{comfort(p)}</td><td><b>{inr(p.expected_cost_inr)}</b></td><td>{p.tod ? inr(p.tod.inr) + ' · ' + co2(p.tod.co2_kg) + ' (' + p.tod.band + ')' : '–'}</td><td>{p.note}</td></tr>)}</tbody></table></div>
+    <Method title="Why the planner can change its own advice">It learns each room's return behaviour from history (Laplace-smoothed, with a Beta posterior for the saving range) and prices a return as a comfort penalty. When the chance of someone coming back is high, "Keep running" becomes the cheapest plan, so nobody is stranded. Try it in the What-if simulator: set the return chance to 60%.</Method>
     {rec.saving_range && <p className="message small"><b>Saving with confidence range:</b> {kwh(rec.saving_range.expected_kwh)} expected, range {fmt(rec.saving_range.low_kwh)}–{fmt(rec.saving_range.high_kwh)} kWh ({inr(rec.saving_range.low.inr)}–{inr(rec.saving_range.high.inr)}). {rec.saving_range.method} <b>Comfort-impact score:</b> {comfort(rec.plans[0])} (expected minutes someone waits for switched-off equipment to restart).</p>}
     <div className="grid two inner">
       <div><h3>Return risk from history</h3>
@@ -262,6 +268,7 @@ function Schedule({revision}) {
         <Slider label="Time-of-day surcharge 18:00–22:00" value={v.tod_surcharge} min={0} max={0.5} step={0.05} onChange={set('tod_surcharge')} show={pct}/>
       </div>
       {d && <p className="small"><b>Formulation.</b> {d.formulation}</p>}
+      <Method title="Why this is a solver, not a rule">The switch-off plan is a CP-SAT constraint model (Google OR-Tools). It chooses one switch-off slot per room to minimise expected cost, while never exceeding the number of rooms one staff round can physically visit per 15 minutes and never touching protected equipment. A timer can't respect staff capacity or return risk.</Method>
     </Card>
     {error && <p className="message">{error}</p>}
     {d && <>
@@ -304,6 +311,41 @@ function Consolidation({revision}) {
       <div className="scroll"><table><thead><tr><th>Day</th><th>Block</th><th>Lectures</th><th>Rooms used now</th><th>Rooms after</th><th>Room kept off all day</th></tr></thead><tbody>
         {d.days.map(x => <tr key={x.day + x.block}><td>{x.day}</td><td>{x.block}</td><td>{x.classes}</td><td>{x.rooms_now.length}</td><td>{x.rooms_after.length}</td><td>{x.freed.join(', ') || '–'}</td></tr>)}</tbody></table></div>
       <ul className="small muted">{d.assumptions.map(a => <li key={a}>{a}</li>)}</ul>
+    </Card>
+  </>}</Loader>;
+}
+
+function Tonight({state, revision}) {
+  const plan = useData('/campus-plan', revision);
+  const wo = useData('/insights', revision);
+  const orders = wo.data?.work_orders?.items || [];
+  function csv() {
+    const rows = [['id', 'room', 'priority', 'status', 'title', 'body'], ...orders.map(w => [w.id, w.room, w.priority, w.status, w.title, w.body])];
+    const text = rows.map(r => r.map(x => '"' + String(x).replaceAll('"', '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], {type: 'text/csv'}));
+    a.download = 'wattwise-work-orders.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  const mail = 'mailto:?subject=' + encodeURIComponent('WattWise work orders') + '&body=' + encodeURIComponent(orders.map(w => w.id + ' · ' + w.title + '\n' + w.body).join('\n\n'));
+  return <Loader state={state}>{d => <>
+    <p className="lede">The facilities manager's daily view: every switch-off the system recommends right now, ranked by rupees saved, each with its evidence and a one-click decision. The AI never acts on its own: it recommends, a person approves, and the server re-checks occupancy, freshness, permissions and expiry at execution.</p>
+    <Card title="Awaiting your approval" aside={<span className="muted">{d.pending.length} pending</span>}>
+      {d.pending.length ? <div className="scroll"><table><thead><tr><th>Room</th><th>Recommended</th><th>Saving</th><th>₹ · CO₂</th><th>Expires</th><th></th></tr></thead><tbody>
+        {d.pending.slice().sort((a, b) => (b.estimated_kwh || 0) - (a.estimated_kwh || 0)).map(r => <tr key={r.id}><td>{r.room_name}</td><td>{r.selected_action}</td><td>{kwh(r.estimated_kwh)}</td>
+          <td>{impact(r.impact)}</td><td>{time(r.expiry)} IST</td><td><a className="button primary" href="#/optimization">Review and approve</a></td></tr>)}</tbody></table></div>
+        : <p>No switch-off is awaiting approval at this time. Use the demo case selector: 16:30 IST for Computer Lab A.</p>}
+    </Card>
+    <Card title="Rest of the evening, ranked by ₹ saved" aside={<span className="muted">From the CP-SAT campus schedule</span>}>
+      {plan.data ? (plan.data.rows.length ? <div className="scroll"><table><thead><tr><th>#</th><th>Room</th><th>Switch off</th><th>Equipment</th><th>Saving</th><th>₹ · CO₂</th><th>Return risk</th></tr></thead><tbody>
+        {plan.data.rows.slice().sort((a, b) => b.impact.inr - a.impact.inr).map((r, i) => <tr key={r.room}><td>{i + 1}</td><td>{r.name}</td><td><b>{r.switch_off ? time(r.switch_off) + ' IST' : 'Keep running'}</b></td>
+          <td>{r.equipment.join(', ')}</td><td>{kwh(r.saving_kwh)}</td><td>{impact(r.impact)}</td><td>{pct(r.p_return)}</td></tr>)}</tbody></table></div>
+        : <p>Nothing else to schedule now. {plan.data.excluded.map(e => e.name + ': ' + e.reason).join('; ')}.</p>) : <p className="loading">Loading…</p>}
+    </Card>
+    <Card title="Work orders for the facilities team" aside={<div className="row-actions"><button onClick={csv} disabled={!orders.length}>Export CSV</button><a className="button" href={mail}>Email draft</a></div>}>
+      {orders.length ? <ul className="small">{orders.map(w => <li key={w.id}><code>{w.id}</code> <b>{w.title}</b> · {w.status}. {w.body}</li>)}</ul> : <p>No work orders yet.</p>}
+      <p className="muted small">Drafted from recorded evidence with fixed templates. Export goes to your own computer or email client; WattWise sends nothing itself.</p>
     </Card>
   </>}</Loader>;
 }

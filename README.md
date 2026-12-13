@@ -1,5 +1,20 @@
 # WattWise · Campus energy operations
 
+[![CI](https://github.com/adhithyah-s/Wattwise/actions/workflows/ci.yml/badge.svg)](https://github.com/adhithyah-s/Wattwise/actions/workflows/ci.yml) · 260+ tests · `pip-audit`: no known vulnerabilities
+
+> **A campus wastes most energy not through inefficient equipment but through rooms left powered after the timetable says they're empty. The hard part is switching them off without ever stranding a person.**
+
+## What's new in v3.6
+
+- **Campus twin** (Dashboard → Campus twin): a live floor plan coloured by each room's state. Click a room for its forecast, waste evidence and a live return-risk what-if; "simulate someone walks in" blocks a pending shutdown; a time scrubber runs the day forward.
+- **One real meter, end to end** (Dashboard → Real meter): real 15-minute readings from La Trobe University meter 5 (UNICON open dataset, 8,272 intervals) are replayed onto the simulation clock and pass through ingestion checks, a LightGBM forecast trained only on past stored readings (split-conformal 80% interval), an after-hours waste flag and a priced setback plan. On the held-out week before the demo day the forecast error is 16.0 kW against 22.2 kW for same-time-last-week (27.9% lower) and the calibrated 80% interval covers 90%. Being a replay, it claims no saving. `POST /api/ingest/real-meter` and `scripts/replay_real_meter.py` stream further readings.
+- **Tonight's list** (Optimization): the facilities manager's daily view, ranked by ₹ saved, with CSV and email-draft export of work orders.
+- **Time-of-day tariff and hourly carbon**: each plan also shows its saving at a KERC-style time-of-day price (+₹1 peak 06–10 and 18–22, −₹1 at night) and an hourly carbon shape around the CEA average (assumptions, `backend/app/tod.py`).
+- **Ask about the numbers** (Overview): a read-only question box. Fixed patterns over stored numbers, no language model; unsupported questions get the supported list.
+- **Front page framing**: the headline (₹2.75 lakh and 27.8 t CO₂ a year for a campus like BMSIT&M, from simulated history), the operator story, "why not a timer", and the waste-by-cause bar.
+- **Responsible AI** and **System & scale** pages, "why this is hard" notes on conformal intervals, CP-SAT and return-risk learning, and a **Demo mode** button (reset, run to 16:30, open the twin).
+- **Security and operations**: per-client read rate limit, a retention purge of raw ingested data (`WATTWISE_RETENTION_DAYS`, default 400), `pip-audit` (no known vulnerabilities) and the test suite in GitHub Actions, and `docker compose up --build` for WattWise on PostgreSQL.
+
 Round 2 prototype for Code Red 2026 PS-09, "Sustainable Smart Campus Operations". Use **Create account** for an analyst workspace with your own rooms and readings. Use **Login** with the demo credentials to explore the simulated campus.
 
 ## Analyst accounts

@@ -30,7 +30,7 @@ This follows the data-minimisation principle of India's Digital Personal Data Pr
 
 ## Known gaps
 - The demo credentials and device key are fictional and published in the README. Replace them before any real deployment.
-- There is no rate limiting on API reads and no `pip-audit` run in CI. SQLite is single-node. The login is a prototype, not BMSIT&M SSO.
+- API reads are rate-limited in memory per instance (v3.6); `pip-audit` runs in CI. SQLite is single-node (PostgreSQL via `docker compose`). The login is a prototype, not BMSIT&M SSO.
 
 ## Roles (v3.3)
 
@@ -39,3 +39,10 @@ This follows the data-minimisation principle of India's Digital Personal Data Pr
 | Campus Facilities Administrator (approver) | Everything | Approve or reject actions, run the simulation |
 | Campus Facilities Viewer | Every page, plus the what-if and schedule tools | Nothing. The server returns 403 for any change |
 | Campus Energy Analyst | Only their own campus account | Their own campus data |
+
+## v3.6 additions
+
+- **Retention:** raw ingested readings and quarantine records older than `WATTWISE_RETENTION_DAYS` (default 400) are deleted on every ingest batch (`ingestion.purge`).
+- **Read rate limit:** more than `WATTWISE_READ_LIMIT_PER_MINUTE` (default 600) API reads a minute from one client get HTTP 429. It is in memory per instance; login throttling stays database-backed and survives restarts.
+- **Dependency audit:** `pip-audit -r requirements.txt -r requirements-optimizer.txt` reported no known vulnerabilities on 13 Dec 2026, and runs in GitHub Actions with the tests on every push.
+- **Question layer:** `GET /api/ask` answers a fixed list of questions from stored numbers. It uses no language model, cannot change anything, and is available to viewers.

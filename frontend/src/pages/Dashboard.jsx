@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {fmt, kw, kwh, stamp, time, date, roomColor, ROOM_COLORS, inr, co2, impact} from '../api/client';
+import {fmt, kw, kwh, stamp, time, date, roomColor, ROOM_COLORS, inr, co2, impact, pct, request} from '../api/client';
 import {useData, Loader, Tabs, Status, Card, Stat, Tag} from '../components/common';
 import {LineChart, BarChart, Doughnut} from '../components/charts';
 import {condition} from './OutdoorWeather';
@@ -8,8 +8,11 @@ import Calendar from './Calendar';
 import Room from './Room';
 import DataQuality from './DataQuality';
 import Insights from './Insights';
+import Twin from './Twin';
+import RealMeter from './RealMeter';
+import {Trust, System} from './About';
 
-const TABS = [['/dashboard', 'Overview'], ['/dashboard/insights', 'Waste & anomalies'], ['/dashboard/rooms', 'Rooms & equipment'], ['/dashboard/timetable', 'Class timetable'], ['/dashboard/calendar', 'Academic calendar'], ['/dashboard/data', 'Data quality']];
+const TABS = [['/dashboard', 'Overview'], ['/dashboard/twin', 'Campus twin'], ['/dashboard/real', 'Real meter'], ['/dashboard/insights', 'Waste & anomalies'], ['/dashboard/rooms', 'Rooms & equipment'], ['/dashboard/timetable', 'Class timetable'], ['/dashboard/calendar', 'Academic calendar'], ['/dashboard/data', 'Data quality'], ['/dashboard/trust', 'Responsible AI'], ['/dashboard/system', 'System & scale']];
 
 export default function Dashboard(props) {
   const [, sub, id] = props.path;
@@ -17,14 +20,67 @@ export default function Dashboard(props) {
   return <>
     <div className="page-head"><div><p className="eyebrow">Dashboard</p><h1>{sub === 'room' ? 'Room detail' : TABS.find(t => t[0] === current)?.[1] || 'Overview'}</h1></div>
       <Tabs items={TABS} current={sub === 'room' ? '/dashboard/rooms' : current}/></div>
-    {sub === 'insights' ? <Insights {...props}/> : sub === 'timetable' ? <Timetable {...props}/> : sub === 'data' ? <DataQuality {...props}/> : sub === 'calendar' ? <Calendar {...props}/> :
+    {sub === 'twin' ? <Twin {...props}/> : sub === 'real' ? <RealMeter {...props}/> : sub === 'trust' ? <Trust/> : sub === 'system' ? <System/> :
+     sub === 'insights' ? <Insights {...props}/> : sub === 'timetable' ? <Timetable {...props}/> : sub === 'data' ? <DataQuality {...props}/> : sub === 'calendar' ? <Calendar {...props}/> :
      sub === 'room' ? <Room id={id} {...props}/> : <Overview rooms={sub === 'rooms'} {...props}/>}
   </>;
 }
 
 function Overview({revision, rooms: roomsView}) {
   const state = useData('/overview', revision);
-  return <Loader state={state}>{d => roomsView ? <RoomsView d={d}/> : <Main d={d}/>}</Loader>;
+  return <Loader state={state}>{d => roomsView ? <RoomsView d={d}/> : <><Hero d={d} revision={revision}/><Main d={d}/></>}</Loader>;
+}
+
+const CAUSE_COLORS = {after_hours: '#ec4647', before_class: '#f2a600', empty_class: '#6a4ce2', non_teaching_day: '#257de0'};
+
+function Hero({d, revision}) {
+  const waste = useData('/insights', revision);
+  const ex = d.extrapolation.total;
+  const w = waste.data?.waste;
+  return <>
+    <section className="hero-card">
+      <p className="hero-line">A campus wastes most energy not through inefficient equipment but through rooms left powered after the timetable says they're empty. The hard part is switching them off without ever stranding a person.</p>
+      <div className="hero-grid">
+        <div>
+          <p className="hero-number">{inr(ex.inr)} <small>and</small> {co2(ex.co2_kg)} <small>a year</small></p>
+          <p className="small">Estimated recoverable for a campus like BMSIT&amp;M ({fmt(ex.kwh, 0)} kWh a year from rooms nobody meant to leave on). Extrapolated from the simulated history; the assumptions are below and adjustable in the What-if simulator.</p>
+          <div className="row-actions"><a className="button primary" href="#/dashboard/twin">Open the live campus twin</a><a className="button" href="#/optimization/tonight">Tonight's switch-off list</a><a className="button" href="#/dashboard/real">See the real meter</a></div>
+        </div>
+        <div className="operator">
+          <p className="small"><b>Who it's for.</b> Ananya Rao manages facilities across about 190 rooms. Each month she gets a demand-charge bill she can't explain and has no way to know which rooms burn power after class. WattWise shows her which rooms are wasting power now, what it costs, and the safest action, and she approves each one.</p>
+          <p className="small"><b>Why not a timer or a BMS rule?</b> A timer can't tell an empty lab from a late class. A fixed rule can't learn that people return to Lab A on about 12% of evenings. WattWise predicts, optimises under constraints, and asks a person to approve.</p>
+        </div>
+      </div>
+    </section>
+    {w && <Card title="Where the waste actually is" aside={<span className="muted">Last {w.days} days · {kwh(w.total.kwh)} · {impact(w.total)}</span>}>
+      <div className="cause-bar" role="img" aria-label="Share of waste by cause">
+        {Object.entries(w.labels).map(([k, label]) => w.totals[k].share > 0 && <span key={k} style={{flex: w.totals[k].share, background: CAUSE_COLORS[k]}} title={label + ': ' + pct(w.totals[k].share)}>{pct(w.totals[k].share)}</span>)}
+      </div>
+      <ul className="legend">{Object.entries(w.labels).map(([k, label]) => <li key={k}><i className="swatch" style={{'--c': CAUSE_COLORS[k]}}/>{label}<b>{kwh(w.totals[k].kwh)}</b></li>)}</ul>
+      <p className="muted small">Load above each room's idle level while nobody is in it, split by what the verified timetable and calendar say about that interval. Essential loads are never counted. <a href="#/dashboard/insights">Room-by-room breakdown →</a></p>
+    </Card>}
+    <Ask revision={revision}/>
+  </>;
+}
+
+const SUGGESTED = ['Which room wasted the most this week?', 'What causes the most waste?', 'How much have we saved?', 'When is the next peak?', 'What does the real meter show?'];
+
+function Ask({revision}) {
+  const [q, setQ] = React.useState('');
+  const [a, setA] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  async function run(question) {
+    setQ(question); setBusy(true);
+    try { setA(await request('/ask?q=' + encodeURIComponent(question))); } catch (e) { setA({answer: e.message}); } finally { setBusy(false); }
+  }
+  return <Card title="Ask about the numbers" aside={<span className="pill">Read-only · no language model</span>}>
+    <form className="ask" onSubmit={e => { e.preventDefault(); q.trim() && run(q.trim()); }}>
+      <input value={q} onChange={e => setQ(e.target.value)} maxLength={200} placeholder="Which room wasted the most this week?" aria-label="Question"/>
+      <button className="primary" disabled={busy}>Ask</button>
+    </form>
+    <div className="chips">{SUGGESTED.map(s => <button key={s} className="chip" onClick={() => run(s)} disabled={busy}>{s}</button>)}</div>
+    {a && <div className="answer" role="status"><p>{a.answer}</p>{a.suggestions && <ul className="small">{a.suggestions.map(s => <li key={s}>{s}</li>)}</ul>}<p className="muted small">{a.note}</p></div>}
+  </Card>;
 }
 
 function FlagCard({flag}) {

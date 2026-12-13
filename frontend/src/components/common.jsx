@@ -41,6 +41,10 @@ export function Card({title, aside, children, className = ''}) {
   </section>;
 }
 
+export function Method({title = 'Why this is hard', children}) {
+  return <aside className="method"><b>{title}.</b> {children}</aside>;
+}
+
 export function Stat({label, value, unit, note, tag}) {
   return <div className="stat"><span className="stat-label">{label}{tag}</span>
     <span className="stat-value">{value}{unit && <small> {unit}</small>}</span>{note && <span className="stat-note">{note}</span>}</div>;
