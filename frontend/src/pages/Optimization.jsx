@@ -7,9 +7,14 @@ export default function Optimization(props) {
   const history = props.path[1] === 'history';
   const whatIf = props.path[1] === 'what-if';
   const schedule = props.path[1] === 'schedule';
+  const consolidate = props.path[1] === 'timetable';
   const state = useData('/optimization', props.revision);
-  const tabs = <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/schedule', 'Campus schedule'], ['/optimization/what-if', 'What-if simulator'], ['/optimization/history', 'Action history']]}
-    current={history ? '/optimization/history' : whatIf ? '/optimization/what-if' : schedule ? '/optimization/schedule' : '/optimization'}/>;
+  const tabs = <Tabs items={[['/optimization', 'Plan comparison'], ['/optimization/schedule', 'Campus schedule'], ['/optimization/timetable', 'Timetable consolidation'], ['/optimization/what-if', 'What-if simulator'], ['/optimization/history', 'Action history']]}
+    current={history ? '/optimization/history' : whatIf ? '/optimization/what-if' : schedule ? '/optimization/schedule' : consolidate ? '/optimization/timetable' : '/optimization'}/>;
+  if (consolidate) return <>
+    <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>Timetable consolidation</h1></div>{tabs}</div>
+    <Consolidation revision={props.revision}/>
+  </>;
   if (schedule) return <>
     <div className="page-head"><div><p className="eyebrow">Optimization</p><h1>Campus switch-off schedule</h1></div>{tabs}</div>
     <Schedule revision={props.revision}/>
@@ -272,4 +277,29 @@ function Schedule({revision}) {
       </Card>
     </>}
   </>;
+}
+
+function Consolidation({revision}) {
+  const state = useData('/consolidation', revision);
+  return <Loader state={state}>{d => <>
+    <div className="stats">
+      <Stat label="Room-days freed per week" value={d.room_days_freed_per_week} note={d.moves.length + ' lecture moves, same block, same time'}/>
+      <Stat label="Saving per week" value={fmt(d.weekly.kwh, 1)} unit="kWh" note={impact(d.weekly)}/>
+      <Stat label={'Saving per semester (' + d.semester_weeks + ' weeks)'} value={fmt(d.semester.kwh, 0)} unit="kWh" note={impact(d.semester)}/>
+    </div>
+    <Card title="Finding">
+      <p className="lede-sm">The verified CSE V semester timetable is already tightly packed. Emptying a classroom for a whole day is possible on {d.room_days_freed_per_week} room-day(s) a week, by moving {d.moves.length} lectures to a free room in the same block at the same time. The saving is small, so switching rooms off after class (Plan comparison and Campus schedule) matters far more than reshuffling this timetable.</p>
+      <p className="muted small">{d.method}</p>
+    </Card>
+    <Card title="Proposed moves" aside={<span className="muted">For the timetable committee, not automatic</span>}>
+      {d.moves.length ? <div className="scroll"><table><thead><tr><th>Day</th><th>Section</th><th>Lecture</th><th>Time</th><th>From</th><th>To</th><th>Source</th></tr></thead><tbody>
+        {d.moves.map((m, i) => <tr key={i}><td>{m.day}</td><td>{m.section}</td><td>{m.subject}</td><td>{m.time}</td><td>{m.from}</td><td><b>{m.to}</b></td><td><a href={m.source + '#page=' + m.source_page} target="_blank" rel="noreferrer">PDF p.{m.source_page}</a></td></tr>)}</tbody></table></div>
+        : <p>No room can be emptied for a whole day without moving lectures into occupied rooms.</p>}
+    </Card>
+    <Card title="Rooms in use by block and day">
+      <div className="scroll"><table><thead><tr><th>Day</th><th>Block</th><th>Lectures</th><th>Rooms used now</th><th>Rooms after</th><th>Room kept off all day</th></tr></thead><tbody>
+        {d.days.map(x => <tr key={x.day + x.block}><td>{x.day}</td><td>{x.block}</td><td>{x.classes}</td><td>{x.rooms_now.length}</td><td>{x.rooms_after.length}</td><td>{x.freed.join(', ') || '–'}</td></tr>)}</tbody></table></div>
+      <ul className="small muted">{d.assumptions.map(a => <li key={a}>{a}</li>)}</ul>
+    </Card>
+  </>}</Loader>;
 }

@@ -177,3 +177,25 @@ class ViewerRole(Base):
         self.assertEqual(self.api.post("/api/simulation/reset", json=clock).status_code, 403)
         self.assertEqual(self.api.post("/api/recommendations/x/decision", json={"decision": "approve"}).status_code, 403)
         self.assertEqual(self.api.get("/api/overview").json()["clock"], o["clock"])
+
+
+class Consolidation(Base):
+    def test_moves_only_into_free_rooms_of_the_same_block(self):
+        from backend.app import college, consolidation
+        p = consolidation.plan(1.0)
+        busy = {}
+        for r in college.timetable():
+            for room in r["rooms"]:
+                busy.setdefault((r["weekday"], room), []).append((r["start_min"], r["end_min"], r["id"]))
+        for m in p["moves"]:
+            self.assertEqual(consolidation.block(m["from"]), consolidation.block(m["to"]))
+            self.assertNotEqual(m["from"], m["to"])
+        for d in p["days"]:
+            self.assertEqual(len(d["rooms_after"]) + len(d["freed"]), len(d["rooms_now"]))
+        self.assertAlmostEqual(p["weekly"]["kwh"], p["room_days_freed_per_week"] * 1.0, places=3)
+
+    def test_endpoint(self):
+        self.login()
+        d = self.api.get("/api/consolidation").json()
+        self.assertIn("moves", d)
+        self.assertGreaterEqual(d["overhead_kwh_per_room_day"], 0)

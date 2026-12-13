@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import actions, auth, campus_plan, college, config, forecasting, ingestion, insights, planner
+from . import actions, auth, campus_plan, college, config, consolidation, forecasting, ingestion, insights, planner
 from .agent import explain
 from .live import weather, weather_worker
 from .accounts import router as accounts_router
@@ -530,6 +530,24 @@ def campus_schedule(staff: int = Query(1, ge=1, le=10), tariff: float = Query(co
     with transaction() as db:
         row = active(db)
         return campus_plan.plan(db, row["id"], datetime.fromisoformat(row["clock"]), staff, tariff, penalty, tod_surcharge)
+
+
+_CONSOLIDATION = {}
+
+
+@app.get("/api/consolidation")
+def timetable_consolidation(admin=Admin):
+    """Proposal: pack lectures into fewer rooms per block and day so whole rooms stay off. Read-only."""
+    with transaction() as db:
+        row = active(db)
+        run, now = row["id"], datetime.fromisoformat(row["clock"])
+        if run not in _CONSOLIDATION:
+            _CONSOLIDATION.clear()
+            w = insights.waste_by_cause(db, run, now, days=7)
+            rooms = [r for r in w["rooms"] if ROOMS[r["room"]].get("timetable_room") and r["room"] != "cvr-411c"]
+            overhead = sum(r["causes"]["before_class"] + r["causes"]["after_hours"] for r in rooms) / (5 * len(rooms)) if rooms else 0.0
+            _CONSOLIDATION[run] = consolidation.plan(overhead)
+        return _CONSOLIDATION[run]
 
 
 _INSIGHTS = {}

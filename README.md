@@ -72,6 +72,10 @@ How the login works:
 7. **Approve**. Estimated savings becomes 4.0 kWh and accumulated savings is 0 kWh. Advance once and accumulated savings is 0.5 kWh at 16:45. Advance seven more times and it reaches 4.0 kWh at 18:30. *Optimization → Action history* traces each interval to the action ID.
 8. **Reset**, advance to 16:30, then click **Returning occupant (Lab A)**. The pending shutdown is blocked and Action history records the reason.
 
+## What v3.4 adds
+
+- **Timetable consolidation** (*Optimization → Timetable consolidation*, `GET /api/consolidation`, read-only). On the verified CSE V semester timetable, the most lightly used classroom in each block and day is emptied, but only if every one of its lectures fits into another room of the same block that is free at that time. No other class moves. Labs, activities and two-room entries stay where they are. Result: 3 room-days a week can be kept off by moving 6 lectures, about 43 kWh a semester. The timetable is already tightly packed, so switching rooms off after class matters far more. Every move links to its page in the source PDF.
+
 ## What v3.3 adds
 
 - **Role-based access.** There is a new read-only role, *Campus Facilities Viewer*. A demo viewer is `BMSIT-DEMO-VIEWER-01` / `WattWise-Viewer-2026` (fictional, prototype only). Viewers see every page and can use the what-if and schedule tools. The server refuses approvals, rejections and simulation changes from a viewer (403), and the browser shows the account as a read-only viewer. Administrators are the approvers. Analyst accounts see only their own campus.
